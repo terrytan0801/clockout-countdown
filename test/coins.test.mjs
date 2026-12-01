@@ -264,6 +264,46 @@ assert.ok(await coins(C) >= c0);
   assert.match(notes[0].text, /^Sorry Shun Yi! .*300 coins back/);
 }
 
+/* ---------- v89: a kopi for a cave-mate ---------- */
+{
+  give(A, 1000); const before = await coins(A);
+  assert.equal((await call("POST", "kopi", { to: A.id }, A.t)).status, 400, "not for yourself");
+  let r = await call("POST", "kopi", { to: B.id }, A.t);
+  assert.equal(r.status, 200); assert.equal(await coins(A), before - COINS.kopi, "a kopi costs 20");
+  assert.equal((await call("POST", "kopi", { to: B.id }, A.t)).status, 409, "one a day for the same friend");
+  const st = (await call("GET", "state", null, B.t)).data.cave;
+  assert.deepEqual(st.kopi, [{ to: B.id, from: A.id }], "the board shows who got a kopi from whom");
+  const note = (await call("GET", "chat", null, B.t)).data.messages.filter((m) => m.sys).pop();
+  assert.equal(note.text, "☕ Ann bought Ben a kopi!");
+  const X = await mk("Xen"); give(X, 100);
+  assert.equal((await call("POST", "kopi", { to: B.id }, X.t)).status, 409, "no cave, no kopi");
+}
+
+/* ---------- v89: the cave pays for the next cartoon ---------- */
+{
+  const { CARTOON_FUND, FILMS_MADE } = await import("../netlify/lib/handler.mjs");
+  give(B, CARTOON_FUND); give(A, CARTOON_FUND);
+  let f = (await call("GET", "cartoon/fund", null, A.t)).data.fund;
+  assert.deepEqual([f.ep, f.raised, f.funded], [FILMS_MADE + 1, 0, null]);
+  assert.equal((await call("POST", "cartoon/fund/topic", { text: "Payday" }, A.t)).status, 403, "no topic before it's paid for");
+  await call("POST", "cartoon/fund", { amount: 1000 }, A.t);
+  const bB = await coins(B);
+  let r = await call("POST", "cartoon/fund", { amount: CARTOON_FUND }, B.t);
+  assert.equal(r.data.gave, CARTOON_FUND - 1000, "only what's still needed is taken");
+  assert.equal(await coins(B), bB - (CARTOON_FUND - 1000));
+  f = r.data.fund;
+  assert.equal(f.raised, CARTOON_FUND); assert.equal(f.funded.top, B.id, "Ben gave the most");
+  assert.equal((await call("POST", "cartoon/fund", { amount: 5 }, A.t)).status, 409, "paid for: nothing more goes in");
+  assert.equal((await call("POST", "cartoon/fund/topic", { text: "Payday" }, A.t)).status, 403, "only the top giver picks");
+  r = await call("POST", "cartoon/fund/topic", { text: "How to Survive Payday" }, B.t);
+  assert.equal(r.data.fund.funded.topic, "How to Survive Payday");
+  const notes = (await call("GET", "chat", null, A.t)).data.messages.filter((m) => m.sys).map((m) => m.text);
+  assert.ok(notes.some((x) => x.startsWith(`🎬 Episode ${FILMS_MADE + 1} is paid for! Ben gave the most`)));
+  assert.ok(notes.some((x) => x === `🎬 Ben picked what Episode ${FILMS_MADE + 1} is about: "How to Survive Payday"`));
+  f = (await call("GET", "cartoon/fund", null, A.t)).data.fund;
+  assert.equal(f.ep, FILMS_MADE + 1, "the next fund waits until that film is made");
+}
+
 /* ---------- deleting the account removes the coins ---------- */
 await call("POST", "me", { action: "delete" }, C.t);
 assert.equal([...store._m.keys()].some((k) => ["led", "coinbase", "wv", "paid", "work"].some((p) => k === `${p}/${C.id}` || k.startsWith(`${p}/${C.id}/`))), false);

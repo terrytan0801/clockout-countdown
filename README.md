@@ -1,4 +1,4 @@
-# Clock-out Countdown · v88.0
+# Clock-out Countdown · v89.0
 
 A phone app (PWA) where friends live together in a **cave** and count down to clock-out.
 
@@ -271,6 +271,8 @@ All the numbers are in `COINS` and `SHOP` at the top of `netlify/lib/handler.mjs
 **v87.** A month reel: Days has *Make a month reel*, which strings every clip of the month (day by day, ring by ring) through the same player and recorder as a single day (`openMonth`; each clip carries its own `day`), so it plays, records and shares like a day's video. The cinema lists this week's cartoon and every earlier week's (`showCineEp`, one per episode). Speech bubbles in the live cartoons are kept inside the frame (measured after they're placed, zoom included). The chat fills the screen below the header (`--chat-top`, footer hidden) and its box is a textarea that grows to five lines (Enter sends, Shift+Enter is a new line). The farm: four outlined growing stages with a hint of the crop near the end, a grown bar and a water bar per crop, the player's monster watering the plot with a can (`waterAnim`, it survives redraws), a toast saying whose crop was watered, and `farm/water` answers `again: true` when you watered it under a minute ago.
 
 **v88.** A real film in the cinema. *How to Survive Monday* (72 s, 9:16) was made with the Lemo-Opuscar *Mid-century Cartoon* style outside this repo (`D:/TerryToolsKit/cave-guide-ep1`: canvas frames rendered headless, edge-tts voices with Singapore-English for the cast, an original cool-jazz score, mixed to −14 LUFS). The app ships a 720p copy, `public/cartoons/ep1-monday.mp4` (4.9 MB) with a poster. `FILMS` in `index.html` lists films by the Monday they start; the newest one that has started is this week's cartoon and plays in a `<video>` on the same stage (tap to pause), and the live cartoons follow in the list as earlier weeks. A crayon look tried on the live cartoons in v87 was too blurry on phones and was taken out.
+
+**v89.** Two new things to spend coins on. *Kopi*: `POST /api/kopi {to}` costs `COINS.kopi` (20) and records `kopi/<cid>/<day>/<to>/<from>` with `claimKey`, so it's one a day for each pair; a system note goes in the chat, the state reply lists today's kopis (`cave.kopi`), and cards show a cup and a ☕ Kopi button (a second tap confirms). *The cartoon fund*: `GET/POST /api/cartoon/fund` works like a village building for the next episode (`CARTOON_FUND` = 3000, keys `cfund/<cid>/<ep>/…`); when it's full, `cfunded/<cid>/<ep>` records the biggest giver, who picks the topic with `POST /api/cartoon/fund/topic`. The fund for the episode after that only opens once `FILMS_MADE` is raised (when the film is in the app). Both are deleted with the cave.
 
 **Fluff's Cloud Shield (v50).** Fluff's power is now Cloud Shield (it keeps the weather too): zaps take 20% less of a Fluff's coins at Lv1, 40% less at Lv2, and at Lv3 the first grab of each day is blocked entirely.
 

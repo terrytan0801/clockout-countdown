@@ -272,6 +272,20 @@ body.calm .newsbtn .nmon{animation:none!important}
 .cine-cmt-list .none{background:none;color:#a99bbd;text-align:center;font-size:13px}
 .cine .cine-cmt-form{display:flex;flex-direction:row;gap:8px}
 .cine .ct-film{display:block;width:100%;height:100%;object-fit:contain;background:#000}
+/* v89: the cave pays for the next cartoon */
+.cine-fund{width:min(560px,100%);margin:0 auto;display:grid;gap:7px;padding:10px 12px;border-radius:12px;background:rgba(255,255,255,.07);border:1.5px solid rgba(255,255,255,.16)}
+.cine-fund[hidden]{display:none}
+.cine-fund .cf-top{display:flex;justify-content:space-between;align-items:baseline;gap:8px;font:800 15px/1.2 var(--f-display)}
+.cine-fund .cf-top span{font:600 12.5px/1.2 var(--f-mono);color:#d8cfe6;white-space:nowrap}
+.cine-fund .cf-bar{height:10px;border-radius:999px;background:rgba(255,255,255,.14);overflow:hidden}
+.cine-fund .cf-bar i{display:block;height:100%;border-radius:999px;background:repeating-linear-gradient(-45deg,#ffd34d 0 8px,#f2b400 8px 16px)}
+.cine-fund p{margin:0;font:13px/1.4 var(--f-mono);color:#d8cfe6}
+.cine .cine-fund .cf-row{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.cine .cine-fund .cf-row button{width:auto;flex:none;min-height:40px;padding:0 12px;border-radius:10px;border:1.5px solid rgba(255,255,255,.3);background:transparent;color:#fff;font:700 13px/1 var(--f-mono);cursor:pointer}
+.cine .cine-fund .cf-row button[aria-pressed="true"]{background:rgba(255,255,255,.18);border-color:#fff}
+.cine .cine-fund .cf-row button.go{margin-left:auto;background:#ffd34d;border-color:#ffd34d;color:#120d18}
+.cine .cine-fund .cf-row button.go.ask{background:#ff8c5a;border-color:#ff8c5a}
+.cine .cine-fund .cf-row input{flex:1;min-width:0;min-height:40px;border-radius:10px;border:1.5px solid rgba(255,255,255,.3);background:rgba(255,255,255,.08);color:#fff;padding:0 10px;font:14px var(--f-body)}
 /* v87: catch up on past weeks' cartoons */
 .cine-eps{display:flex;gap:6px;overflow-x:auto;width:min(560px,100%);margin:0 auto;padding-bottom:2px;scrollbar-width:none}
 .cine .cine-eps button{flex:none;width:auto;min-height:44px;padding:6px 12px;border:1.5px solid rgba(255,255,255,.3);border-radius:10px;background:rgba(255,255,255,.06);color:#fff;font:700 12px/1.25 var(--f-mono);text-align:left;cursor:pointer}
@@ -773,6 +787,10 @@ button.busy{pointer-events:none;opacity:.6}
 .wx{font:700 12px/1 var(--f-mono);display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:999px;padding:6px 10px;background:var(--bg);color:var(--ink);cursor:pointer;min-height:32px}
 .wx svg{width:16px;height:16px;flex:none}
 .shrooms{display:inline-flex;align-items:flex-end;gap:1px}
+/* v89: kopi from cave-mates */
+.kopis{display:inline-flex;align-items:center;gap:2px;font:700 12px/1 var(--f-mono);color:var(--muted);padding:3px 7px;border-radius:999px;background:var(--track)}
+.kopis b{font-size:15px;line-height:1}
+.lbtn.kopi.ask{background:var(--c);color:var(--card)}
 .shrooms svg{width:16px;height:16px}.shrooms svg.big{width:23px;height:23px}
 .shrooms>span{font:700 11px var(--f-mono);color:var(--muted);margin-left:3px}
 .lane.rainbow{border:2px solid transparent;padding:13px 15px;background:linear-gradient(var(--card),var(--card)) padding-box,conic-gradient(from 200deg,#ff6b3d,#ffd23f,#0fa37f,#2a8fd6,#7a5cff,#e0458b,#ff6b3d) border-box}
@@ -1532,7 +1550,7 @@ body.calm .fsprop span{animation:none}
     <span>Staying late? Tap <b>+ OT</b> on your card, then <b>Clock out</b> when you finally leave.</span>
     <span>Tap <b>⚡ Zap</b> on a cave-mate to buzz their phone. Once every 10 minutes per person.</span>
     <span>Twice a day, at random times, everyone's phone rings. Film 2 to 4 seconds of what you're doing; it all lands in <b>Days</b>.</span>
-    <span>v88.0</span>
+    <span>v89.0</span>
   </div>
 </div>
 
@@ -1864,6 +1882,7 @@ body.calm .fsprop span{animation:none}
   <div class="cine-screen"><div class="ct-stage" id="cineStage" aria-label="Cartoon. Tap to stop."></div><button type="button" class="cine-play" id="cinePlay" aria-label="Play">▶</button></div>
   <p class="cine-sub" id="cineSub" aria-live="polite"></p>
   <div class="cine-eps" id="cineEps" aria-label="This week and past weeks"></div>
+  <div class="cine-fund" id="cineFund" hidden></div>
   <div class="cine-cmt" id="cineCmt" hidden>
     <ul class="cine-cmt-list" id="cineCmtList" aria-label="Comments on this week's cartoon"></ul>
     <form class="cine-cmt-form" id="cineCmtForm"><input id="cineCmtIn" name="cineCmtIn" maxlength="200" autocomplete="off" placeholder="Say something about this cartoon…" aria-label="Comment on this week's cartoon"><button type="submit">Send</button></form>
@@ -2202,6 +2221,8 @@ function buildLanes(){
     }else{
       const z=document.createElement("button");z.type="button";z.className="lbtn zap";
       z.addEventListener("click",()=>zap(p,el,z));acts.appendChild(z);p.zapBtn=z;
+      const kb=document.createElement("button");kb.type="button";kb.className="lbtn kopi";kb.textContent="☕ Kopi";kb.title=`Buy ${p.name} a kopi (20 coins)`;
+      kb.addEventListener("click",()=>buyKopi(p,kb));acts.appendChild(kb);p.kopiBtn=kb;
       if(S.me.power==="mush"&&S.me.level>=1){const cb=document.createElement("button");cb.type="button";cb.className="lbtn";
         cb.addEventListener("click",()=>cheer(p,cb));acts.appendChild(cb);p.cheerBtn=cb;}
     }
@@ -3844,7 +3865,7 @@ async function openCinema(){
     await loadCartoons();if($("cineView").hidden) return;
     showCineEp(0);
   }catch(e){$("cineSub").textContent=e.message;}
-  loadCineComments();
+  loadCineComments();loadCineFund();
 }
 // v87: weeks back = 0 for this week's cartoon, 1 for last week's, and so on (one for each episode there is)
 function showCineEp(back){
@@ -3868,6 +3889,45 @@ function showCineEp(back){
     bt.setAttribute("aria-pressed",String(b===back));bt.append(b?(b===1?"Last week":`${b} weeks ago`):"This week",Object.assign(document.createElement("small"),{textContent:CARTOONS.EPISODES[j].title}));
     bt.addEventListener("click",()=>showCineEp(b));return bt;
   }));
+}
+// v89: the cave pays for the next cartoon together; whoever gives the most stars in it and picks the topic
+let cineFund=null, cfAmt=100;
+async function loadCineFund(){
+  if(!S.cave){$("cineFund").hidden=true;return;}
+  try{cineFund=(await api("cartoon/fund")).fund;renderCineFund();}catch(e){$("cineFund").hidden=true;}
+}
+function renderCineFund(){
+  const f=cineFund, box=$("cineFund");if(!f){box.hidden=true;return;}
+  box.hidden=false;box.replaceChildren();
+  const who=id=>id===S.me.id?"You":nameOf(id).replace(/^./,c=>c.toUpperCase());
+  if(f.funded){
+    const top=f.funded.top, mine=top===S.me.id;
+    box.append(mkEl("div","cf-top",`🎬 Episode ${f.ep} is paid for!`),
+      mkEl("p","",`👑 ${who(top)} gave the most, so ${mine?"you star":"they star"} in it and pick what it's about.`+(f.funded.topic?` The topic: "${f.funded.topic}".`:mine?"":" Waiting for the topic.")+` It'll be in the cinema once it's made.`));
+    if(mine&&!f.funded.topic){
+      const row=mkEl("form","cf-row"), inp=document.createElement("input"), b=mkEl("button","go","Pick");
+      inp.maxLength=80;inp.placeholder="e.g. How to Survive Payday";inp.setAttribute("aria-label","What the episode is about");b.type="submit";
+      row.append(inp,b);row.addEventListener("submit",async e=>{e.preventDefault();if(!inp.value.trim()) return;b.disabled=true;
+        try{cineFund=(await api("cartoon/fund/topic",{text:inp.value})).fund;toast("Topic picked! Terry will make it.");renderCineFund();}catch(err){toast(err.message);b.disabled=false;}});
+      box.appendChild(row);
+    }
+    return;
+  }
+  const head=mkEl("div","cf-top",`🎬 Pay for Episode ${f.ep} together`);head.appendChild(mkEl("span","",`${f.raised.toLocaleString()} / ${f.price.toLocaleString()}`));
+  const bar=mkEl("div","cf-bar"), fill=mkEl("i");fill.style.width=Math.min(100,f.raised/f.price*100)+"%";bar.appendChild(fill);
+  bar.setAttribute("role","progressbar");bar.setAttribute("aria-label","Paid so far");bar.setAttribute("aria-valuemin","0");bar.setAttribute("aria-valuemax",String(f.price));bar.setAttribute("aria-valuenow",String(f.raised));
+  box.append(head,bar,mkEl("p","",`A new film like this one. Whoever gives the most stars in it and picks what it's about.`+(f.donors.length?` Top: ${f.donors.slice(0,3).map(d=>`${who(d.pid)} ${d.amt.toLocaleString()}`).join(" · ")}.`:"")));
+  const row=mkEl("div","cf-row"), go=mkEl("button","go","Give");go.type="button";
+  [20,100,500].forEach(n=>{const b=mkEl("button","",`+${n}`);b.type="button";b.setAttribute("aria-pressed",String(cfAmt===n));
+    b.addEventListener("click",()=>{cfAmt=n;renderCineFund();});row.appendChild(b);});
+  go.addEventListener("click",async()=>{
+    if(!go.classList.contains("ask")){go.classList.add("ask");go.textContent=`Give ${cfAmt}?`;clearTimeout(go._t);go._t=setTimeout(()=>{go.classList.remove("ask");go.textContent="Give";},3500);return;}
+    clearTimeout(go._t);go.disabled=true;
+    try{const d=await api("cartoon/fund",{amount:cfAmt});cineFund=d.fund;S.me.coins-=d.gave;renderCoins();
+      toast(d.fund.funded?`🎬 That did it! Episode ${d.fund.ep} is paid for.`:`You put ${d.gave} coins towards Episode ${d.fund.ep}.`);renderCineFund();}
+    catch(e){toast(e.message);if(e.data&&e.data.fund){cineFund=e.data.fund;}renderCineFund();}
+  });
+  row.appendChild(go);box.appendChild(row);
 }
 // v84: this week's comments from the cave, under the cartoon
 function renderCineComment(c){
@@ -4341,7 +4401,9 @@ function decorate(){
     const el=p.el;if(!el) return;
     const perks=el.querySelector(".perks");
     const w=c.weather&&c.weather[p.id], ch=c.cheers&&c.cheers[p.id], on=!!(c.online&&c.online.includes(p.id)&&p.id!==S.me.id);
-    const sig=JSON.stringify([on,w&&w.at?[w.city,w.at]:0,(ch||[]).map(x=>[x.from,x.lv,byId[x.from]&&byId[x.from].name,byId[x.from]&&byId[x.from].color])]);
+    const kp=(c.kopi||[]).filter(k=>k.to===p.id), mineK=kp.some(k=>k.from===S.me.id);
+    if(p.kopiBtn&&!p.kopiBtn._busy){p.kopiBtn.disabled=mineK;p.kopiBtn.textContent=mineK?"☕ Sent":"☕ Kopi";p.kopiBtn.classList.remove("ask");}
+    const sig=JSON.stringify([on,w&&w.at?[w.city,w.at]:0,(ch||[]).map(x=>[x.from,x.lv,byId[x.from]&&byId[x.from].name,byId[x.from]&&byId[x.from].color]),kp.map(k=>k.from)]);
     if(perks._sig===sig) return;
     perks._sig=sig;perks.replaceChildren();
     if(on){
@@ -4362,8 +4424,21 @@ function decorate(){
       if(ch.length>6){const n=document.createElement("span");n.textContent=`+${ch.length-6}`;sp.appendChild(n);}
       perks.appendChild(sp);
     }
+    if(kp.length){
+      const from=kp.map(k=>k.from===S.me.id?"you":byId[k.from]?byId[k.from].name:"a friend").join(", "), sp=document.createElement("span");
+      sp.className="kopis";sp.title=`Kopi from ${from}`;sp.setAttribute("role","img");sp.setAttribute("aria-label",`${kp.length} ${kp.length===1?"kopi":"kopis"} today, from ${from}`);
+      sp.append(Object.assign(document.createElement("b"),{textContent:"☕"}),kp.length>1?`×${kp.length}`:"");perks.appendChild(sp);
+    }
   });
   renderExtras();
+}
+// v89: buy a cave-mate a kopi. The first tap shows the price; the second buys (like giving in the village).
+async function buyKopi(p,btn){
+  if(!btn.classList.contains("ask")){btn.classList.add("ask");btn.textContent="☕ 20 coins?";clearTimeout(btn._t);btn._t=setTimeout(()=>{btn.classList.remove("ask");btn.textContent="☕ Kopi";},3500);return;}
+  clearTimeout(btn._t);btn._busy=true;btn.disabled=true;
+  try{const d=await api("kopi",{to:p.id});S.me.coins=d.coins;renderCoins();toast(`☕ You bought ${p.name} a kopi!`);(S.cave.kopi||=[]).push({to:p.id,from:S.me.id});}
+  catch(e){toast(e.message);btn.disabled=false;}
+  finally{btn._busy=false;btn.classList.remove("ask");decorate();refresh();}
 }
 let seenRoars=null;
 // The board above the lanes has three parts. Each is redrawn only when its own data changes,
@@ -5420,6 +5495,11 @@ $("shareVid").addEventListener("click",async()=>{
 // Each entry: version, when it went out (Singapore time), what changed, and an optional short comic.
 // Add new updates at the top. Your monster hops in the News button until the newest one has been opened.
 const NEWS=[
+  {id:"v89-coins",v:"v89.0",at:"2026-12-01T22:00",title:"Buy a kopi, pay for the next cartoon",changes:[
+    "Tap ☕ Kopi on a cave-mate's card (then tap again) to buy them a kopi for 20 coins. They get a cup on their card for the day, and the chat says who bought it. One each a day.",
+    "In the cinema, the cave can pay for the next cartoon together: 3,000 coins. Whoever gives the most stars in it and picks what it's about."],panels:[
+    {art:"gift",title:"Kopi's on me",text:"20 coins and your friend gets a kopi on their card."},
+    {art:"cinema",title:"Your episode",text:"Give the most and the next cartoon is about you."}]},
   {id:"v88-film",v:"v88.0",at:"2026-12-01T20:00",title:"A real cartoon at the cinema",changes:[
     "This week's cartoon is a proper little film: \"How to Survive Monday\", a 1950s-style guide for office monsters. Terry, Sukee and Shunyi follow five polite steps, and Eugene turns up at step three. With voices, a jazz band and sound.",
     "Earlier weeks' cartoons are still in the list under it."],panels:[

@@ -19,6 +19,9 @@
 //   hpush/<day>/<pid>                         0   v51: the holiday planner sent a tip that day
 //   chat/<cid>/<ts>-<rand>     {pid,name,color,monster,text,at}
 //   ctc/<cid>/<monday>/<ts>-<rand>  {pid,name,color,monster,text,at,ep}  a comment on the week's cartoon (v84)
+//   kopi/<cid>/<day>/<to>/<from>   at   v89: <from> bought <to> a kopi that day (one each a day; costs COINS.kopi)
+//   cfund/<cid>/<ep>/<id>/<pid>/<coins>  0   v89: coins given towards cartoon episode <ep> (CARTOON_FUND in all)
+//   cfunded/<cid>/<ep>          {at, top, topic}  v89: that episode is paid for; <top> gave the most and picks the topic
 //   vapid                      {publicKey, privateKey}
 //   meta/v9                    marks the v8 -> v9 migration as done
 //   clip/<cid>/<day>/<slot>     video bytes (metadata: {type})          Cave Calendar; slot = <pid>.<ring 0-3>
@@ -93,7 +96,11 @@ export const COINS = {
   water: 2, pet: 2, vend: 3, // once a day each: water a plant, pet the cat, use the vending machine
   zapMinPct: 1, zapMaxPct: 10, safeKeeps: 0.5, shield: { 1: 0.2, 2: 0.4 }, // every zap takes 1-10% of their coins (v48; half is safe with a safe)
   refund: 0.5,           // selling gives half back
+  kopi: 20,              // v89: buy a cave-mate a kopi (once a day each)
 };
+// v89: the cave pays for the next cartoon together. FILMS_MADE is how many films exist; once the next one is paid for,
+// the fund waits until that film is made (raise FILMS_MADE when it's in the app) before the one after opens.
+export const CARTOON_FUND = 3000, FILMS_MADE = 1;
 export const HOME_MAX = 60;
 // Fishing (v45). Each cast hooks one fish, decided by the server; land it and it goes in your bag.
 // w: how common (out of the total), cm: smallest and largest, coins: what Mr. Fishfish pays for a middling one,
@@ -474,6 +481,15 @@ export function makeApp({ store, webpush, now = () => Date.now(), adminKey = nul
   }
   const fishOf = (k, at) => { const seg = k.split("/"); return { id: seg[at], kind: seg[at + 1], size: Number(seg[at + 2]), ...(seg[at + 3] ? { by: seg[at + 3] } : {}) }; };
   const bagOf = async (pid) => (await keys(`bag/${pid}/`)).map((k) => fishOf(k, 2)).filter((f) => FISH[f.kind] || CROPS[f.kind]); // fish and (v50) crops
+  // v89: the fund for the next cartoon: which episode, how much is in, who gave, and whether it's paid for
+  async function cartoonFund(cid) {
+    const funded = await keys(`cfunded/${cid}/`), waiting = funded.map((k) => Number(k.split("/")[2])).filter((e) => e > FILMS_MADE).sort((a, b) => a - b)[0];
+    const ep = waiting || FILMS_MADE + 1, give = {};
+    let raised = 0;
+    for (const k of await keys(`cfund/${cid}/${ep}/`)) { const [, , , , pid, amt] = k.split("/"), a = Number(amt) || 0; raised += a; give[pid] = (give[pid] || 0) + a; }
+    const donors = Object.entries(give).map(([pid, amt]) => ({ pid, amt })).sort((x, y) => y.amt - x.amt);
+    return { ep, price: CARTOON_FUND, raised, donors, funded: waiting ? await getJSON(`cfunded/${cid}/${ep}`) : null, made: FILMS_MADE };
+  }
   // The village: what each building costs, what's been given and by whom, and when it opens.
   async function villageOf(cid) {
     const [dons, built] = await Promise.all([keys(`don/${cid}/`), builtOf(cid)]);
@@ -593,7 +609,7 @@ export function makeApp({ store, webpush, now = () => Date.now(), adminKey = nul
     const cid = me.cave, ring = ringOf(cid, day, t);
     const P = {
       cave: getJSON(`cave/${cid}`), ver: getJSON(`ver/${cid}`), members: caveMembers(cid), leave: keys(`dayoff/${day}/`),
-      latest: chatLatest(cid), clips: ring ? clipsOf(cid, day) : Promise.resolve([]), built: builtOf(cid),
+      latest: chatLatest(cid), clips: ring ? clipsOf(cid, day) : Promise.resolve([]), built: builtOf(cid), kopi: keys(`kopi/${cid}/${day}/`),
       pow: Promise.all([cheersToday(day), liveNotes(cid, t), keys(`roar/${day}/`).then((ks) => Promise.all(ks.map((k) => getJSON(k))))]),
     };
     Object.values(P).forEach((q) => q.catch(() => {}));
@@ -634,6 +650,7 @@ export function makeApp({ store, webpush, now = () => Date.now(), adminKey = nul
         ring: ring ? { ...ring, of: RING_COUNT } : null,
         clipsToday: today.map((c) => ({ pid: c.pid, at: c.at, late: c.late, r: c.r })),
         built, // v50: village buildings, {kind: openAt}
+        kopi: (await P.kopi).map((k) => { const [, , , to, from] = k.split("/"); return { to, from }; }), // v89: today's kopis
         ...extra,
       },
     };
@@ -883,7 +900,7 @@ export function makeApp({ store, webpush, now = () => Date.now(), adminKey = nul
       await store.delete(`code/${cave.code}`);
       await store.delete(`cave/${cid}`);
       await Promise.all([...(await keys(`chat/${cid}/`)), ...(await keys(`ctc/${cid}/`)), ...(await keys(`react/${cid}/`)), ...(await keys(`hi/${cid}/`)), ...(await keys(`tank/${cid}/`)),
-        ...(await keys(`don/${cid}/`)), ...(await keys(`built/${cid}/`)), ...(await keys(`builtlock/${cid}/`)), ...(await keys(`plot/${cid}/`)), ...(await keys(`pw/${cid}/`)),
+        ...(await keys(`don/${cid}/`)), ...(await keys(`built/${cid}/`)), ...(await keys(`kopi/${cid}/`)), ...(await keys(`cfund/${cid}/`)), ...(await keys(`cfunded/${cid}/`)), ...(await keys(`builtlock/${cid}/`)), ...(await keys(`plot/${cid}/`)), ...(await keys(`pw/${cid}/`)),
         `chatlast/${cid}`, `chatre/${cid}`, `ver/${cid}`, `homerev/${cid}`].map((k) => store.delete(k)));
       await dropCaveClips(cid);
       return null;
@@ -1480,6 +1497,52 @@ export function makeApp({ store, webpush, now = () => Date.now(), adminKey = nul
           await Promise.all([store.setJSON(`built/${cid}/${kind}/${b.openAt}`, 0), bump(cid)]);
         }
         return json({ village: v, gave: give, now: t });
+      }
+
+      /* ---------- a kopi for a cave-mate (v89) ---------- */
+      if (route === "kopi" && method === "POST") {
+        if (!me.cave) return json({ error: "Join a cave first." }, 409);
+        const toId = /^[\w-]{1,40}$/.test(String(body.to || "")) ? body.to : null;
+        if (!toId || toId === me.id) return json({ error: "Buy a kopi for someone else in your cave." }, 400);
+        const to = await getPerson(toId);
+        if (!to || to.cave !== me.cave) return json({ error: "They're not in your cave." }, 404);
+        const t = now(), w = await wallet(me.id);
+        if (w.coins < COINS.kopi) return json({ error: `A kopi costs ${COINS.kopi} coins. You have ${Math.max(0, w.coins)}.` }, 402);
+        if (!(await claimKey(`kopi/${me.cave}/${sgDay(t)}/${toId}/${me.id}`, t))) return json({ error: `You've already bought ${to.name} a kopi today.` }, 409);
+        await credit(me.id, -COINS.kopi, `kopi.${toId}`);
+        await sysChat(me.cave, `☕ ${me.name} bought ${to.name} a kopi!`);
+        return json({ ok: true, coins: w.coins - COINS.kopi });
+      }
+
+      /* ---------- the cave pays for the next cartoon (v89) ---------- */
+      if (route === "cartoon/fund" || route === "cartoon/fund/topic") {
+        if (!me.cave) return json({ error: "Join a cave first." }, 409);
+        const cid = me.cave, f = await cartoonFund(cid);
+        if (method === "GET") return json({ fund: f });
+        if (method !== "POST") return json({ error: "Not found" }, 404);
+        if (route === "cartoon/fund/topic") {
+          if (!f.funded || f.funded.top !== me.id) return json({ error: "Only whoever gave the most picks the topic." }, 403);
+          const topic = cleanText(body.text, 80).replace(/\n+/g, " ");
+          if (!topic) return json({ error: "Type a topic first." }, 400);
+          f.funded = { ...f.funded, topic };
+          await store.setJSON(`cfunded/${cid}/${f.ep}`, f.funded);
+          await sysChat(cid, `🎬 ${me.name} picked what Episode ${f.ep} is about: "${topic}"`);
+          return json({ fund: f });
+        }
+        if (f.funded) return json({ error: `Episode ${f.ep} is already paid for.`, fund: f }, 409);
+        const amount = Math.floor(Number(body.amount));
+        if (!(amount >= 1)) return json({ error: "Give at least 1 coin." }, 400);
+        const give = Math.min(amount, f.price - f.raised), w = await wallet(me.id);
+        if (w.coins < give) return json({ error: `You have ${Math.max(0, w.coins)} coins.`, fund: f }, 402);
+        const t = now(), id = `${String(t).padStart(13, "0")}-${randomBytes(3).toString("hex")}`;
+        await Promise.all([store.setJSON(`cfund/${cid}/${f.ep}/${id}/${me.id}/${give}`, 0), credit(me.id, -give, `cartoon.${f.ep}`)]);
+        const after = await cartoonFund(cid);
+        if (after.raised >= after.price && (await claimKey(`cfunded/${cid}/${after.ep}`, { at: t, top: after.donors[0].pid, topic: "" }))) {
+          const top = after.donors[0].pid === me.id ? me : await getPerson(after.donors[0].pid);
+          await sysChat(cid, `🎬 Episode ${after.ep} is paid for! ${top ? top.name : "The biggest giver"} gave the most, so they star in it and pick what it's about.`);
+          return json({ fund: await cartoonFund(cid), gave: give });
+        }
+        return json({ fund: after, gave: give });
       }
 
       /* ---------- the holiday planner (v51) ---------- */
