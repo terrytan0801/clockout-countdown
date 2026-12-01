@@ -112,9 +112,31 @@
   const el = (cls, html) => { const e = document.createElement("div"); e.className = cls; if (html != null) e.innerHTML = html; return e; };
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 
+  // v87: the Crayon Picture Book look (Lemo-Opuscar style "crayon-book"): wax that only sticks to the paper's tooth,
+  // lines that wobble and "boil" (three wobbles swapped 12 times a second), drawn over warm paper.
+  function crayonFilters() {
+    if (document.getElementById("ctCrayon0")) return;
+    const f = (i) => `<filter id="ctCrayon${i}" x="-4%" y="-4%" width="108%" height="108%" color-interpolation-filters="sRGB">` +
+      `<feTurbulence type="fractalNoise" baseFrequency="0.04" numOctaves="2" seed="${3 + i * 17}" result="wob"/>` +
+      `<feDisplacementMap in="SourceGraphic" in2="wob" scale="4.5" xChannelSelector="R" yChannelSelector="G" result="d"/>` +
+      `<feTurbulence type="fractalNoise" baseFrequency="0.75" numOctaves="2" seed="7" result="tooth"/>` +
+      `<feColorMatrix in="tooth" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  -3.2 0 0 0 2.7" result="mask"/>` +
+      `<feComposite in="d" in2="mask" operator="in"/></filter>`;
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("aria-hidden", "true"); svg.setAttribute("width", "0"); svg.setAttribute("height", "0");
+    svg.style.position = "absolute"; svg.innerHTML = f(0) + f(1) + f(2);
+    document.body.appendChild(svg);
+  }
+  function boil(stage) { // returns a stop function
+    let i = 0; const t = setInterval(() => { stage.dataset.boil = String(i = (i + 1) % 3); }, 83);
+    return () => clearInterval(t);
+  }
+
   function makeKit(stage, cast, job, snd) {
+    crayonFilters();
     stage.innerHTML = '<div class="ct-world"><div class="ct-bg"></div><div class="ct-props"></div><div class="ct-cast"></div><div class="ct-talk"></div></div><div class="ct-cap" hidden></div>';
     const world = stage.firstChild, bg = world.children[0], props = world.children[1], castL = world.children[2], talk = world.children[3], cap = stage.lastChild;
+    stage.dataset.boil = "0"; stage.appendChild(el("ct-paper"));
     const actors = {}, things = {};
     const wait = (s) => new Promise((ok, no) => {
       if (job.cancel) return no(STOP);
@@ -169,6 +191,10 @@
         const x = Math.max(24, Math.min(76, r.x));
         b.style.left = x + "%"; b.style.bottom = r.y + (role === "BOSS" ? 40 : 25) + "%"; b.style.setProperty("--tail", 50 + (r.x - x) * 1.6 + "%");
         talk.replaceChildren(b);
+        // v87: keep the whole bubble inside the frame, its tail still pointing at the speaker
+        const sw = talk.clientWidth, w = b.offsetWidth, px = x / 100 * sw, half = sw / 2 / (world.classList.contains("zoom") ? 1.35 : 1); // zoomed in, less of the frame shows
+        const m = w * 0.55 + 4, nx = Math.max(sw / 2 - half + m, Math.min(sw / 2 + half - m, px)); // 0.55: room for the pop-in overshoot
+        if (sw && nx !== px) { b.style.left = nx + "px"; b.style.setProperty("--tail", Math.max(12, Math.min(88, 50 + (r.x / 100 * sw - nx) / w * 100)) + "%"); }
         await wait(secs ?? 1.5 + text.length * 0.065);
         b.remove();
       },
@@ -466,7 +492,7 @@
   }
 
   async function play(stage, cast, index, { ac, job }) {
-    const ep = EPISODES[index], snd = audio(ac), k = makeKit(stage, cast, job, snd);
+    const ep = EPISODES[index], snd = audio(ac), k = makeKit(stage, cast, job, snd), stopBoil = boil(stage);
     try {
       const names = [cast.A, cast.B, cast.C].map((p) => esc(p.name));
       k.card(`<small>Cave Cartoons · Episode ${index + 1}</small><h3>${esc(ep.title)}</h3><div class="ct-crew">${k.monHTML("A")}${k.monHTML("B")}${k.monHTML("C")}</div><p>Starring ${names[0]}, ${names[1]} &amp; ${names[2]}</p>`);
@@ -475,7 +501,7 @@
       snd.stop();
       k.card(`<h3>The End</h3><p>A new cartoon every Monday.</p>`, "dark"); snd.sfx("fanfare");
       await k.wait(2.6);
-    } finally { snd.stop(); job.timers.forEach(clearTimeout); }
+    } finally { snd.stop(); job.timers.forEach(clearTimeout); stopBoil(); }
   }
 
   // The still title card shown before play.
