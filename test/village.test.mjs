@@ -101,6 +101,7 @@ assert.equal((await call("POST", "farm/harvest", { plot: 0 }, A.t)).status, 409,
 const cb = await coins(B);
 r = await call("POST", "farm/water", { plot: 0 }, B.t);
 assert.equal(r.data.tip, FARM.tip); assert.deepEqual(r.data.plots[0].crop.waterers, [B.id]);
+assert.equal((await call("POST", "farm/water", { plot: 0 }, B.t)).data.again, true, "watered a moment ago (v87)");
 clock += 2 * 60e3;
 assert.equal((await call("POST", "farm/water", { plot: 0 }, B.t)).data.tip, 0, "one tip a day per crop");
 assert.equal(await coins(B), cb + FARM.tip);

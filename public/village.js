@@ -96,34 +96,37 @@ ${night ? `<g fill="#fff"><circle cx="40" cy="20" r="1.2"/><circle cx="120" cy="
   };
 
   /* ---------- crops ---------- */
-  const leaf = (x, y, r, c = "#4caf50") => `<ellipse cx="${x}" cy="${y}" rx="${r}" ry="${r * 0.45}" fill="${c}" transform="rotate(-30 ${x} ${y})"/>`;
+  const leaf = (x, y, r, c = "#4caf50", a = -30) => `<ellipse cx="${x}" cy="${y}" rx="${r}" ry="${r * 0.45}" fill="${c}" stroke="#1d2b25" stroke-width=".9" transform="rotate(${a} ${x} ${y})"/>`;
   const CROPS = {
-    radish: { name: "Radish", zh: "小萝卜", hours: 4,
+    radish: { name: "Radish", zh: "小萝卜", hours: 4, bud: `<path d="M24 50 Q30 42 36 50Z" fill="#e94b6a" stroke="#1d2b25" stroke-width=".9"/>`,
       produce: `<path d="M50 50 Q30 46 32 28 Q36 16 50 16 Q64 16 68 28 Q70 46 50 50Z" fill="#e94b6a"/><path d="M50 50 L50 58" stroke="#e8c7cf" stroke-width="2"/><path d="M42 18 Q34 2 42 2 Q48 8 48 16 Q52 0 58 4 Q60 10 56 18Z" fill="#4caf50"/><ellipse cx="42" cy="28" rx="4" ry="6" fill="#fff" opacity=".35"/>`,
       ripe: `<g transform="translate(0 9)"><path d="M30 44 Q20 42 21 32 Q24 24 30 24 Q36 24 39 32 Q40 42 30 44Z" fill="#e94b6a"/>${leaf(26, 18, 8)}${leaf(34, 16, 8, "#66bb6a")}</g><ellipse cx="30" cy="54" rx="26" ry="6" fill="#6d4c41" opacity=".55"/>` },
-    tomato: { name: "Tomato", zh: "番茄", hours: 24,
+    tomato: { name: "Tomato", zh: "番茄", hours: 24, bud: `<circle cx="23" cy="33" r="3.6" fill="#9ccc65" stroke="#1d2b25" stroke-width=".8"/><circle cx="37" cy="27" r="3.6" fill="#9ccc65" stroke="#1d2b25" stroke-width=".8"/>`,
       produce: `<circle cx="50" cy="34" r="22" fill="#e53935"/><path d="M50 14 l4 6 l7 -2 l-4 6 l6 4 l-8 0 l-5 6 l-1 -7 l-7 -1 l6 -4Z" fill="#43a047"/><ellipse cx="40" cy="28" rx="5" ry="7" fill="#fff" opacity=".3"/>`,
       ripe: `<path d="M30 56 L30 14" stroke="#43a047" stroke-width="2.4"/>${leaf(24, 26, 7)}${leaf(36, 34, 7, "#66bb6a")}${leaf(24, 42, 6)}<circle cx="22" cy="34" r="6" fill="#e53935"/><circle cx="38" cy="22" r="6" fill="#e53935"/><circle cx="37" cy="44" r="5" fill="#ef6c00"/>` },
-    pumpkin: { name: "Pumpkin", zh: "南瓜", hours: 72,
+    pumpkin: { name: "Pumpkin", zh: "南瓜", hours: 72, bud: `<ellipse cx="40" cy="48" rx="6" ry="4.4" fill="#9ccc65" stroke="#1d2b25" stroke-width=".9"/>`,
       produce: `<ellipse cx="50" cy="36" rx="30" ry="20" fill="#fb8c00"/><ellipse cx="50" cy="36" rx="16" ry="20" fill="#ffa726"/><ellipse cx="50" cy="36" rx="5" ry="20" fill="#fb8c00"/><path d="M48 16 Q50 6 58 6" stroke="#6d4c41" stroke-width="4" fill="none" stroke-linecap="round"/>`,
       ripe: `<path d="M8 50 Q30 40 52 50" stroke="#43a047" stroke-width="2" fill="none"/>${leaf(14, 42, 7)}${leaf(46, 40, 7, "#66bb6a")}<ellipse cx="30" cy="46" rx="16" ry="11" fill="#fb8c00"/><ellipse cx="30" cy="46" rx="8" ry="11" fill="#ffa726"/><path d="M30 35 Q31 29 36 29" stroke="#6d4c41" stroke-width="2.6" fill="none"/>` },
-    monflower: { name: "Monster flower", zh: "怪物花", hours: 168,
+    monflower: { name: "Monster flower", zh: "怪物花", hours: 168, bud: `<ellipse cx="30" cy="16" rx="4" ry="6.5" fill="#ab47bc" stroke="#1d2b25" stroke-width=".9"/>`,
       produce: `<path d="M50 58 L50 34" stroke="#43a047" stroke-width="3"/>${leaf(42, 50, 7)}<g fill="#ab47bc">${[0, 60, 120, 180, 240, 300].map((a) => `<ellipse cx="50" cy="12" rx="7" ry="11" transform="rotate(${a} 50 26)"/>`).join("")}</g><circle cx="50" cy="26" r="10" fill="#ffd34d"/>${eye(46, 24, 2.6)}${eye(55, 24, 2.6)}<path d="M46 30 Q50 33 54 30" stroke="#7a4a00" stroke-width="1.4" fill="none"/>`,
       ripe: `<path d="M30 58 L30 30" stroke="#43a047" stroke-width="2.6"/>${leaf(24, 46, 7)}${leaf(36, 40, 6, "#66bb6a")}<g fill="#ab47bc">${[0, 60, 120, 180, 240, 300].map((a) => `<ellipse cx="30" cy="12" rx="5.6" ry="8" transform="rotate(${a} 30 22)"/>`).join("")}</g><circle cx="30" cy="22" r="7.4" fill="#ffd34d"/>${eye(27, 21, 2)}${eye(33.6, 21, 2)}` },
   };
-  // growing stages (viewBox 0 0 60 60), the same for every crop
+  // growing stages (viewBox 0 0 60 60), the same for every crop; v87: four of them, outlined, the last one showing the crop on its way
+  const stem = (y) => `<path d="M30 53 L30 ${y}" stroke="#1d2b25" stroke-width="4" stroke-linecap="round"/><path d="M30 53 L30 ${y}" stroke="#43a047" stroke-width="2.4" stroke-linecap="round"/>`;
   const STAGE = [
-    `<path d="M30 52 L30 40" stroke="#43a047" stroke-width="2.4"/>${leaf(26, 38, 5)}${leaf(34, 36, 5, "#66bb6a")}`,
-    `<path d="M30 54 L30 26" stroke="#43a047" stroke-width="2.6"/>${leaf(24, 40, 7)}${leaf(36, 34, 7, "#66bb6a")}${leaf(25, 28, 6)}`,
+    `${stem(44)}${leaf(26, 43, 4.6, "#7cc76a", -20)}${leaf(34.4, 42, 4.6, "#9ad67f", 20)}`,
+    `${stem(36)}${leaf(24.6, 44, 6, "#4caf50", -20)}${leaf(35.6, 40, 6, "#66bb6a", 25)}${leaf(26, 36, 5, "#7cc76a", -35)}`,
+    `${stem(26)}${leaf(23, 46, 7.4, "#43a047", -15)}${leaf(37, 42, 7.4, "#4caf50", 20)}${leaf(24, 34, 6.4, "#66bb6a", -30)}${leaf(36, 30, 6, "#7cc76a", 35)}${leaf(27, 25, 4.6, "#9ad67f", -40)}`,
   ];
   const DEAD = `<path d="M30 54 Q30 40 22 34" stroke="#8d6e63" stroke-width="2.6" fill="none"/><ellipse cx="20" cy="36" rx="7" ry="3" fill="#a1887f" transform="rotate(30 20 36)"/><ellipse cx="34" cy="46" rx="7" ry="3" fill="#8d6e63" transform="rotate(-20 34 46)"/>`;
-  const SOIL = `<ellipse cx="30" cy="54" rx="26" ry="6" fill="#6d4c41"/><path d="M10 54 q5 -2 10 0 M26 55 q5 -2 10 0 M40 54 q5 -2 10 0" stroke="#5d4037" stroke-width="1.4" fill="none"/>`;
+  const SOIL = `<path d="M4 56 Q8 48 30 48 Q52 48 56 56 Z" fill="#7a5442" stroke="#1d2b25" stroke-width="1.4" stroke-linejoin="round"/><path d="M12 53 q4 -2 8 0 M26 51.5 q4 -2 8 0 M40 53 q4 -2 8 0" stroke="#5a3b2e" stroke-width="1.3" fill="none"/>`;
   function plant(kind, status, frac) {
     const c = CROPS[kind];
     if (!c) return SOIL;
     if (status === "dead") return SOIL + DEAD;
     if (status === "ripe") return SOIL + c.ripe;
-    return SOIL + STAGE[frac < 0.5 ? 0 : 1];
+    const st = frac < 0.25 ? 0 : frac < 0.5 ? 1 : 2;
+    return SOIL + STAGE[st] + (frac >= 0.8 ? c.bud : "");
   }
 
   /* ---------- Mr. Veggie (viewBox 0 0 100 100) ---------- */

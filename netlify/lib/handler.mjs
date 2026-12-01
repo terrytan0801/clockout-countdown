@@ -1539,7 +1539,7 @@ export function makeApp({ store, webpush, now = () => Date.now(), adminKey = nul
         if (!c) return json({ error: "Nothing's growing there." }, 409);
         if (route === "farm/water") {
           if (c.status !== "growing") return json({ error: c.status === "ripe" ? "It's ready to pick, no more water needed." : "It's too late for this one." }, 409);
-          if (c.lastBy === me.id && t - c.lastWater < 60e3) return reply({ tip: 0 }); // you just watered it
+          if (c.lastBy === me.id && t - c.lastWater < 60e3) return reply({ tip: 0, again: true }); // you just watered it
           await store.setJSON(`pw/${cid}/${c.id}/${t}/${me.id}`, 0);
           let tip = 0;
           if (c.by !== me.id && (await payOnce(me.id, sgDay(t), `tend.${c.id}`))) { tip = FARM.tip; await credit(me.id, tip, `tend.${c.by}`); }

@@ -228,6 +228,26 @@ body.calm .newsbtn .nmon{animation:none!important}
 .plot.ripe{background:#e8f5d8}
 .plot.dead{background:#e6e0dc;color:var(--muted)}
 .plot small{color:var(--muted);font-size:12px}
+/* v87: how far along each crop is, and a monster watering it */
+.plot{position:relative;overflow:hidden}
+.plot .fbar{display:block;width:80%;height:6px;border-radius:999px;background:rgba(0,0,0,.12);overflow:hidden}
+.plot .fbar b{display:block;height:100%;background:#43a047;border-radius:999px}
+.plot.thirsty .fbar b{background:#f08a24}
+.fstat{display:grid;gap:10px;margin:2px 0 4px}
+.fstat .vtrack i.water{background:repeating-linear-gradient(-45deg,#6cc3ff 0 10px,#3f9be0 10px 20px)}
+.fstat .vtrack i.grow{background:repeating-linear-gradient(-45deg,#8fd16a 0 10px,#5fb446 10px 20px)}
+.fstat .vtrack i.dry{background:repeating-linear-gradient(-45deg,#ffb27a 0 10px,#f08a24 10px 20px)}
+.fstat .vprog .vpct b{font-size:20px}
+.fwater{position:absolute;inset:0;pointer-events:none;animation:fwIn 2.2s ease-out var(--d,0s) forwards}
+.fwater .mon{position:absolute;right:-12%;bottom:30%;width:40%;height:auto}
+.fwater svg.can{position:absolute;right:-6%;top:2%;width:72%;height:auto;overflow:visible}
+.fwater .tilt{transform-origin:44px 22px;animation:fwTilt 2.2s ease-in-out var(--d,0s) forwards}
+.fwater .drop{opacity:0;animation:fwDrop .5s linear calc(var(--d,0s) + .45s) 3}
+.fwater .drop:nth-of-type(2){animation-delay:calc(var(--d,0s) + .6s)}.fwater .drop:nth-of-type(3){animation-delay:calc(var(--d,0s) + .75s)}
+@keyframes fwIn{0%{opacity:0;transform:translateX(30%)}12%,85%{opacity:1;transform:none}100%{opacity:0}}
+@keyframes fwTilt{0%,15%{transform:rotate(0)}35%,75%{transform:rotate(-38deg)}100%{transform:rotate(0)}}
+@keyframes fwDrop{0%{opacity:1;transform:translateY(0)}100%{opacity:0;transform:translateY(22px)}}
+@media (prefers-reduced-motion:reduce){.fwater,.fwater .tilt,.fwater .drop{animation-duration:.01s}.fwater{animation:none;opacity:1}}
 .seeds{display:grid;grid-template-columns:1fr 1fr;gap:6px}
 .seeds button{display:grid;grid-template-columns:44px 1fr;align-items:center;gap:6px;text-align:left;border:1.5px solid var(--ink);border-radius:10px;background:var(--card);color:var(--ink);padding:8px;cursor:pointer;font:13.5px/1.3 var(--f-mono)}
 .seeds button svg{width:44px;height:27px}
@@ -251,6 +271,12 @@ body.calm .newsbtn .nmon{animation:none!important}
 .cine-cmt-list li time{float:right;font:11px/1.6 var(--f-mono);color:#a99bbd;margin-left:8px}
 .cine-cmt-list .none{background:none;color:#a99bbd;text-align:center;font-size:13px}
 .cine .cine-cmt-form{display:flex;flex-direction:row;gap:8px}
+/* v87: catch up on past weeks' cartoons */
+.cine-eps{display:flex;gap:6px;overflow-x:auto;width:min(560px,100%);margin:0 auto;padding-bottom:2px;scrollbar-width:none}
+.cine .cine-eps button{flex:none;width:auto;min-height:44px;padding:6px 12px;border:1.5px solid rgba(255,255,255,.3);border-radius:10px;background:rgba(255,255,255,.06);color:#fff;font:700 12px/1.25 var(--f-mono);text-align:left;cursor:pointer}
+.cine .cine-eps button small{display:block;font-weight:500;color:#a99bbd}
+.cine .cine-eps button[aria-pressed="true"]{background:#ffd34d;border-color:#ffd34d;color:#120d18}
+.cine .cine-eps button[aria-pressed="true"] small{color:#5a4600}
 .cine-cmt-form input{flex:1;min-width:0;min-height:44px;border-radius:10px;border:1.5px solid rgba(255,255,255,.3);background:rgba(255,255,255,.08);color:#fff;padding:0 12px;font:15px var(--f-body)}
 .cine-cmt-form input::placeholder{color:#a99bbd}
 .cine .cine-cmt-form button{width:auto;flex:none;min-height:44px;padding:0 16px;border:0;border-radius:10px;background:#ffd34d;color:#120d18;font:800 14px/1 var(--f-mono);cursor:pointer}
@@ -581,6 +607,12 @@ body.fishing>.wrap *{animation-play-state:paused!important}
 @keyframes qflash{0%,40%{box-shadow:0 0 0 3px var(--ink)}100%{box-shadow:0 0 0 0 transparent}}
 .swipehint{position:absolute;left:-26px;top:50%;transform:translateY(-50%);font-size:16px;opacity:0}
 .composer input{flex:1;min-width:0}
+/* v87: the message box grows with what you type (up to 5 lines), and the chat fills the page */
+.composer{align-items:flex-end}
+.composer textarea{flex:1;min-width:0;resize:none;max-height:132px;overflow-y:auto;font:500 16px/1.35 var(--f-body);color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:4px;padding:11px 12px}
+body[data-view=chat] .foot{display:none}
+body[data-view=chat] .chat{height:calc(100dvh - var(--chat-top,200px) - 12px);min-height:320px}
+body[data-view=chat] .chat-list{height:auto;flex:1;min-height:0}
 
 /* crew */
 .crew{display:flex;flex-direction:column;gap:10px;border-top:1px solid var(--line);padding-top:16px}
@@ -1356,7 +1388,7 @@ body.calm .fsprop span{animation:none}
       <button type="button" id="replyX" aria-label="Don't reply">✕</button>
     </div>
     <form class="composer" id="composer" novalidate>
-      <input id="chatInput" name="chatInput" maxlength="500" autocomplete="off" placeholder="Say something to the cave" aria-label="Message">
+      <textarea id="chatInput" name="chatInput" rows="1" maxlength="500" autocomplete="off" placeholder="Say something to the cave" aria-label="Message"></textarea>
       <button class="btn" type="submit" id="chatSend">Send</button>
     </form>
   </section>
@@ -1478,6 +1510,7 @@ body.calm .fsprop span{animation:none}
     <div class="dow" aria-hidden="true"><span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span><span>Sun</span></div>
     <div class="cal" id="calGrid"></div>
     <p class="sheet-hint" id="daysHint"></p>
+    <button class="btn" id="monthReel" type="button" hidden>Make a month reel</button>
   </section>
 
   <section class="crew" id="crew" aria-labelledby="crewTitle">
@@ -1498,7 +1531,7 @@ body.calm .fsprop span{animation:none}
     <span>Staying late? Tap <b>+ OT</b> on your card, then <b>Clock out</b> when you finally leave.</span>
     <span>Tap <b>⚡ Zap</b> on a cave-mate to buzz their phone. Once every 10 minutes per person.</span>
     <span>Twice a day, at random times, everyone's phone rings. Film 2 to 4 seconds of what you're doing; it all lands in <b>Days</b>.</span>
-    <span>v86.0</span>
+    <span>v87.0</span>
   </div>
 </div>
 
@@ -1829,6 +1862,7 @@ body.calm .fsprop span{animation:none}
   <div class="cine-top"><b id="cineTitle">This week's cartoon</b><button type="button" id="cineClose" aria-label="Leave the cinema">✕</button></div>
   <div class="cine-screen"><div class="ct-stage" id="cineStage" aria-label="Cartoon. Tap to stop."></div><button type="button" class="cine-play" id="cinePlay" aria-label="Play">▶</button></div>
   <p class="cine-sub" id="cineSub" aria-live="polite"></p>
+  <div class="cine-eps" id="cineEps" aria-label="This week and past weeks"></div>
   <div class="cine-cmt" id="cineCmt" hidden>
     <ul class="cine-cmt-list" id="cineCmtList" aria-label="Comments on this week's cartoon"></ul>
     <form class="cine-cmt-form" id="cineCmtForm"><input id="cineCmtIn" name="cineCmtIn" maxlength="200" autocomplete="off" placeholder="Say something about this cartoon…" aria-label="Comment on this week's cartoon"><button type="submit">Send</button></form>
@@ -2326,9 +2360,14 @@ function setView(v){
   clearTimeout(chatTimer);chatTimer=null;
   if(v==="chat"){
     if(restoreChat()) renderChat(true); // the messages this phone already has show at once
-    loadChat(true);scheduleChat();setTimeout(()=>$("chatInput").focus({preventScroll:true}),50);
+    fitChat();loadChat(true);scheduleChat();setTimeout(()=>$("chatInput").focus({preventScroll:true}),50);
   }
 }
+function fitChat(){ // v87: the chat runs from where it starts to the bottom of the screen
+  if(view!=="chat") return;const c=$("chatView");document.documentElement.style.setProperty("--chat-top",Math.round(c.getBoundingClientRect().top+scrollY)+"px");
+}
+addEventListener("resize",fitChat);
+function growChat(){const i=$("chatInput");i.style.height="auto";i.style.height=i.scrollHeight+2+"px";}
 /* ---------- chat: kept on the phone, and asked for more often while people are talking ---------- */
 const LS_CHAT="clockout.chat";
 let saveChatT=null, lastTyped=0;
@@ -2361,6 +2400,8 @@ function scheduleChat(){
   if(view!=="chat") return;
   chatTimer=setTimeout(async()=>{chatTimer=null;if(awake()) await loadChat();scheduleChat();},chatDelay());
 }
+$("chatInput").addEventListener("input",growChat);
+$("chatInput").addEventListener("keydown",e=>{if(e.key==="Enter"&&!e.shiftKey&&!e.isComposing){e.preventDefault();$("composer").requestSubmit();}}); // Enter sends, Shift+Enter is a new line
 $("chatInput").addEventListener("input",()=>{const was=chatDelay();lastTyped=clockNow();if(was>1500) scheduleChat();});
 $("tabBoard").addEventListener("click",()=>setView("board"));
 $("tabChat").addEventListener("click",()=>setView("chat"));
@@ -2472,7 +2513,7 @@ $("composer").addEventListener("submit",async e=>{
   const re=replyTo;
   const tmp={id:"tmp-"+Date.now()+Math.random(),pid:S.me.id,name:S.me.name,color:S.me.color,monster:S.me.monster,text,at:clockNow(),pending:true,
     ...(re?{re:{id:re.id,pid:re.pid,name:re.name,color:re.color,text:re.text.slice(0,120)}}:{})};
-  chatMsgs.push(tmp);input.value="";endReply();renderChat(true);input.focus();
+  chatMsgs.push(tmp);input.value="";growChat();endReply();renderChat(true);input.focus();
   const drop=()=>{chatMsgs=chatMsgs.filter(x=>x!==tmp);};
   try{
     const d=await api("chat",re?{text,re:re.id}:{text});
@@ -3383,7 +3424,7 @@ function fsShow(p){
   const acts=mkEl("div","fs-acts"), go=mkEl("a","btn","Open in Google Maps");
   go.href=maps;go.target="_blank";go.rel="noopener";
   const share=mkEl("button","btn ghost","Share in chat");share.type="button";
-  share.addEventListener("click",()=>{$("spinSheet").hidden=true;setView("chat");$("chatInput").value=`Dinner tonight: ${p.name} (${km} away). Who's in?`;$("chatInput").focus();});
+  share.addEventListener("click",()=>{$("spinSheet").hidden=true;setView("chat");$("chatInput").value=`Dinner tonight: ${p.name} (${km} away). Who's in?`;growChat();$("chatInput").focus();});
   acts.append(go,share);box.appendChild(acts);box.hidden=false;
 }
 $("spinProp").addEventListener("click",openSpin); // v74: the little wheel on the kitchen counter
@@ -3701,11 +3742,13 @@ function renderFarm(card){
     const frac=c?Math.min(1,(t-c.at)/(c.ripeAt-c.at)):0;
     b.innerHTML=`<svg viewBox="0 0 60 60" aria-hidden="true">${VILLAGE.plant(c&&c.kind,c&&c.status,frac)}</svg>`;
     b.appendChild(mkEl("span","",c?VILLAGE.CROPS[c.kind].name:"Empty"));
-    b.appendChild(mkEl("small","",!c?"Plant here":c.status==="dead"?"Died":c.status==="ripe"?(c.by===S.me.id?"Pick me!":"Ready"):thirsty?"Thirsty!":`${Math.floor(frac*100)}%`));
+    b.appendChild(mkEl("small","",!c?"Plant here":c.status==="dead"?"Died":c.status==="ripe"?(c.by===S.me.id?"Pick me!":"Ready"):thirsty?`Thirsty! ${Math.floor(frac*100)}%`:`${Math.floor(frac*100)}% grown`));
+    if(c&&c.status==="growing"){const fb=mkEl("i","fbar"),fi=mkEl("b");fi.style.width=Math.max(4,frac*100)+"%";fb.appendChild(fi);b.appendChild(fb);}
     b.addEventListener("click",()=>{farmSel=farmSel===p.n?null:p.n;renderVillCard();});
     grid.appendChild(b);
   });
   card.appendChild(grid);
+  if(waterFx) requestAnimationFrame(()=>waterAnim(waterFx.n));
   if(farmSel==null){card.appendChild(mkEl("p","vwhat","Tap a plot. Crops need water at least once a day until they're ripe; ripe ones wait for you."));return;}
   const p=farm.plots[farmSel], c=p.crop, acts=mkEl("div","vacts");
   if(!c){
@@ -3730,9 +3773,15 @@ function renderFarm(card){
     card.appendChild(mkEl("p","",c.by===S.me.id?`Your ${name} is ripe. Pick it and sell it to Mr. Veggie.`:`${who} ${name} is ripe, waiting to be picked.`));
     if(c.by===S.me.id){const bt=mkEl("button","btn primary","Pick");bt.type="button";bt.addEventListener("click",()=>farmAct("harvest",{plot:farmSel},bt));acts.appendChild(bt);}
   }else{
-    const mineToday=(c.waterers||[]).includes(S.me.id);
-    card.appendChild(mkEl("p","",`${who} ${name}: ripe in ${durText(c.ripeAt-t)}. Water it within ${durText(c.dryAt-t)} or it dies.`+
-      ((c.waterers||[]).length?` Watered today by ${c.waterers.map(nameOf).join(", ")}.`:"")));
+    const mineToday=(c.waterers||[]).includes(S.me.id), grown=Math.min(1,(t-c.at)/(c.ripeAt-c.at)), wet=Math.max(0,Math.min(1,(c.dryAt-t)/farm.thirstMs));
+    const bar=(label,frac,cls,note)=>{const pr=mkEl("div","vprog"),row=mkEl("div","vpct"),tr=mkEl("div","vtrack"),fi=mkEl("i",cls);
+      row.append(mkEl("b","",`${label} ${Math.floor(frac*100)}%`),mkEl("span","",note));fi.style.width=frac*100+"%";tr.appendChild(fi);
+      tr.setAttribute("role","progressbar");tr.setAttribute("aria-label",label);tr.setAttribute("aria-valuemin","0");tr.setAttribute("aria-valuemax","100");tr.setAttribute("aria-valuenow",String(Math.floor(frac*100)));
+      pr.append(row,tr);return pr;};
+    const stat=mkEl("div","fstat");
+    stat.append(bar("Grown",grown,"grow",`ripe in ${durText(c.ripeAt-t)}`),bar("Water",wet,wet<.5?"dry":"water",`dries out in ${durText(c.dryAt-t)}`));
+    card.appendChild(mkEl("p","",`${who} ${name}. Water it before the water bar runs out or it dies.`));card.appendChild(stat);
+    if((c.waterers||[]).length) card.appendChild(mkEl("p","vwhat",`💧 Watered today by ${c.waterers.map(id=>id===S.me.id?"you":nameOf(id)).join(", ")}.`));
     const bt=mkEl("button","btn primary",c.by!==S.me.id&&!mineToday?"Water it (+2 coins)":"Water it");bt.type="button";
     bt.addEventListener("click",()=>farmAct("water",{plot:farmSel},bt));acts.appendChild(bt);
     if(c.by===S.me.id){const dig=mkEl("button","btn ghost","Dig it up");dig.type="button";dig.addEventListener("click",()=>farmAct("clear",{plot:farmSel},dig));acts.appendChild(dig);}
@@ -3744,12 +3793,27 @@ async function farmAct(what,body,btn){
   try{
     const d=await api("farm/"+what,body);farm=d;farm._got=Date.now();
     if(what==="plant"){const k=body.kind;S.me.coins-=SEED_PRICE[k];renderCoins();toast(`Planted! Keep it watered.`);}
-    if(what==="water") toast(d.tip?`Watered. +${d.tip} coins for helping out.`:"Watered.");
+    if(what==="water"){const c=d.plots[body.plot].crop, whose=c&&c.by!==S.me.id?`${nameOf(c.by).replace(/^./,x=>x.toUpperCase())}'s`:"your";
+      toast(d.again?"You watered it a moment ago. It's fine for now.":`💧 You watered ${whose} ${c?VILLAGE.CROPS[c.kind].name.toLowerCase():"crop"}! Its water bar is full again.`+(d.tip?` +${d.tip} coins for helping out.`:""),4000);}
     if(what==="harvest"&&d.crop){(S.me.bag||=[]).push(d.crop);renderBag();toast(`Picked a ${"★".repeat(d.crop.size)} ${VILLAGE.CROPS[d.crop.kind].name.toLowerCase()}, worth ${d.crop.worth} coins. It's in your bag.`,4500);}
     if(what==="clear") farmSel=null;
     if(d.tip){S.me.coins=(S.me.coins||0)+d.tip;renderCoins();}
     renderVillCard();refresh();
+    if(what==="water"&&!d.again){waterFx={n:body.plot,at:Date.now()};waterAnim(body.plot);}
   }catch(e){btn.disabled=false;if(e.status!==401) toast(e.message);if(e.status===409) loadFarm(true);}
+}
+// v87: your monster's arm comes in with a watering can and waters the plot (it carries on if the card is redrawn meanwhile)
+let waterFx=null;
+function waterAnim(n){
+  const plot=document.querySelectorAll(".farm .plot")[n], gone=waterFx&&waterFx.n===n?Date.now()-waterFx.at:0;
+  if(!plot||plot.querySelector(".fwater")||gone>2200) return;
+  const me=members().find(p=>p.id===S.me.id)||S.me, w=mkEl("div","fwater"), col=colorVar(me.color);
+  w.appendChild(monEl(me.monster,me.color,"dance","still"));
+  w.insertAdjacentHTML("beforeend",`<svg class="can" viewBox="0 0 60 40" aria-hidden="true"><g class="tilt"><path d="M62 34 L44 22" stroke="#1d2b25" stroke-width="9" stroke-linecap="round"/><path d="M62 34 L44 22" stroke="${col}" stroke-width="6.4" stroke-linecap="round"/>`+
+    `<path d="M26 14 L44 14 L42 30 L28 30Z" fill="#3f9be0" stroke="#1d2b25" stroke-width="1.6" stroke-linejoin="round"/><path d="M44 17 Q52 22 43 28" fill="none" stroke="#1d2b25" stroke-width="2"/><path d="M27 19 L12 10" stroke="#1d2b25" stroke-width="4.4" stroke-linecap="round"/><path d="M27 19 L12 10" stroke="#3f9be0" stroke-width="2.4" stroke-linecap="round"/>`+
+    `<circle cx="44" cy="22" r="3.6" fill="${col}" stroke="#1d2b25" stroke-width="1.2"/></g>`+
+    `<g fill="#6cc3ff" stroke="#1d2b25" stroke-width=".6"><ellipse class="drop" cx="11" cy="35" rx="1.6" ry="2.4"/><ellipse class="drop" cx="15" cy="36" rx="1.6" ry="2.4"/><ellipse class="drop" cx="7" cy="37" rx="1.6" ry="2.4"/></g></svg>`);
+  w.style.setProperty("--d",-gone+"ms");plot.appendChild(w);setTimeout(()=>w.remove(),2400-gone);
 }
 const vegHere=()=>{const v=S&&S.veggie;return !!v&&clockNow()>=v.from&&clockNow()<v.until;};
 async function cropSell(ids,btn){
@@ -3763,7 +3827,7 @@ $("veggieBtn").addEventListener("click",()=>{showBag(true);$("bagPanel").scrollI
 $("bagSellCrops").addEventListener("click",e=>cropSell((S.me.bag||[]).filter(f=>f.crop).map(f=>f.id),e.currentTarget));
 
 /* ---- the cinema (v83): a new one-minute monster cartoon every week (public/cartoons.js, loaded on first visit) ---- */
-let cineJob=null, ctLoad=null;
+let cineJob=null, ctLoad=null, cineEp=0;
 const loadCartoons=()=>ctLoad||(ctLoad=new Promise((ok,no)=>{
   const l=document.createElement("link");l.rel="stylesheet";l.href="/cartoons.css";document.head.appendChild(l);
   const sc=document.createElement("script");sc.src="/cartoons.js";sc.onload=ok;sc.onerror=()=>{ctLoad=null;no(new Error("Couldn't load the cartoon. Check your connection."));};document.head.appendChild(sc);
@@ -3774,12 +3838,23 @@ async function openCinema(){
   $("cineSub").textContent="Loading this week's cartoon…";$("cinePlay").hidden=true;
   try{
     await loadCartoons();if($("cineView").hidden) return;
-    const i=CARTOONS.pick(S.day);
-    CARTOONS.poster($("cineStage"),cineCast(),i);
-    $("cineSub").textContent=`Episode ${i+1}: ${CARTOONS.EPISODES[i].title} · a new one every Monday`;
-    $("cinePlay").hidden=false;$("cinePlay").textContent="▶";
+    showCineEp(0);
   }catch(e){$("cineSub").textContent=e.message;}
   loadCineComments();
+}
+// v87: weeks back = 0 for this week's cartoon, 1 for last week's, and so on (one for each episode there is)
+function showCineEp(back){
+  if(cineJob) cineJob.cancel=true;
+  const n=CARTOONS.EPISODES.length, i=CARTOONS.pick(S.day)-back;cineEp=(i%n+n)%n;
+  CARTOONS.poster($("cineStage"),cineCast(),cineEp);
+  $("cineTitle").textContent=back?(back===1?"Last week's cartoon":`${back} weeks ago`):"This week's cartoon";
+  $("cineSub").textContent=`Episode ${cineEp+1}: ${CARTOONS.EPISODES[cineEp].title}`+(back?"":" · a new one every Monday");
+  $("cinePlay").hidden=false;$("cinePlay").textContent="▶";
+  $("cineEps").replaceChildren(...Array.from({length:n},(_,b)=>{
+    const j=((CARTOONS.pick(S.day)-b)%n+n)%n, bt=document.createElement("button");bt.type="button";
+    bt.setAttribute("aria-pressed",String(b===back));bt.append(b?(b===1?"Last week":`${b} weeks ago`):"This week",Object.assign(document.createElement("small"),{textContent:CARTOONS.EPISODES[j].title}));
+    bt.addEventListener("click",()=>showCineEp(b));return bt;
+  }));
 }
 // v84: this week's comments from the cave, under the cartoon
 function renderCineComment(c){
@@ -3804,7 +3879,7 @@ $("cineCmtForm").addEventListener("submit",async e=>{
   if(!text) return;
   btn.disabled=true;
   try{
-    const ep=window.CARTOONS?CARTOONS.EPISODES[CARTOONS.pick(S.day)].title:"";
+    const ep=window.CARTOONS?CARTOONS.EPISODES[cineEp].title:"";
     const d=await api("cartoon/comments",{text,ep});inp.value="";
     const ul=$("cineCmtList");ul.querySelector(".none")?.remove();ul.appendChild(renderCineComment(d.comment));ul.scrollTop=ul.scrollHeight;
   }catch(err){$("cineSub").textContent=err.message;}
@@ -3814,7 +3889,7 @@ async function playCinema(){
   if(cineJob||!window.CARTOONS) return;
   let ac=null;try{ac=new (window.AudioContext||window.webkitAudioContext)();ac.resume();}catch(e){ac=null;}
   const job={cancel:false,timers:[]};cineJob=job;$("cinePlay").hidden=true;
-  try{await CARTOONS.play($("cineStage"),cineCast(),CARTOONS.pick(S.day),{ac,job});}
+  try{await CARTOONS.play($("cineStage"),cineCast(),cineEp,{ac,job});}
   catch(e){if(e!==CARTOONS.STOP) $("cineSub").textContent="The cartoon stopped. Tap play to try again.";}
   finally{if(ac) ac.close().catch(()=>{});if(cineJob===job) cineJob=null;if(!$("cineView").hidden){$("cinePlay").hidden=false;$("cinePlay").textContent=job.cancel?"▶":"↻";}}
 }
@@ -4512,7 +4587,7 @@ function pickType(){
 // Clips in memory: the newest 40 (the phone's own cache keeps more, and hands them back at once).
 const blobCache=new Map(), urlCache=new Map(), BLOB_KEEP=40;
 function trimClips(){
-  const keep=new Set(dayCtx?dayCtx.clips.flatMap(c=>[clipPath(dayCtx.day,c),clipPath(dayCtx.day,c,"thumb")]):[]);
+  const keep=new Set(dayCtx?dayCtx.clips.flatMap(c=>[clipPath(c.day||dayCtx.day,c),clipPath(c.day||dayCtx.day,c,"thumb")]):[]);
   for(const k of blobCache.keys()){
     if(blobCache.size<=BLOB_KEEP) break;
     if(keep.has(k)||k.startsWith("thumb/")||/^m\/thumb\//.test(k)) continue;
@@ -4656,6 +4731,7 @@ function renderCal(){
     grid.appendChild(b);
   }
   const total=Object.values(calData.days).reduce((a,x)=>a+x.clips.length,0);
+  $("monthReel").hidden=!total;
   $("daysHint").textContent=total?`${total} ${total===1?"clip":"clips"} this month. Tap a day to watch it, or make it into one video.`
     :"No clips this month yet. Twice a day, at random times, everyone's phone rings. Film 2 to 4 seconds of what you're doing.";
 }
@@ -4994,8 +5070,9 @@ function drawIntro(g,ctx,mons,f){
   g.fillStyle="#ffffff";g.font="800 64px 'Barlow Semi Condensed', sans-serif";
   wrapText(g,S.cave.name,VW-120).slice(0,3).forEach((l,i)=>g.fillText(l,VW/2,430+i*76));
   g.fillStyle="#cfdcd4";g.font="600 32px 'Barlow Semi Condensed', monospace";
-  g.fillText(fmtLonger(ctx.day),VW/2,700);
-  g.fillText(`${ctx.groups.length} ${ctx.groups.length===1?"ring":"rings"} · ${ctx.people.length} ${ctx.people.length===1?"monster":"monsters"}`,VW/2,748);
+  g.fillText(ctx.month?monthName(ctx.month):fmtLonger(ctx.day),VW/2,700);
+  g.fillText(ctx.month?`${ctx.days} ${ctx.days===1?"day":"days"} · ${ctx.clips.length} clips · ${ctx.people.length} ${ctx.people.length===1?"monster":"monsters"}`
+    :`${ctx.groups.length} ${ctx.groups.length===1?"ring":"rings"} · ${ctx.people.length} ${ctx.people.length===1?"monster":"monsters"}`,VW/2,748);
   const n=ctx.people.length, cols=Math.min(n,6), size=Math.min(120,(VW-60)/cols);
   ctx.people.forEach((c,i)=>{
     const row=Math.floor(i/cols), col=i%cols, inRow=Math.min(cols,n-row*cols), x0=(VW-inRow*size)/2+col*size, y=820+row*(size+44);
@@ -5011,7 +5088,7 @@ function drawRing(g,ctx,grp,vids,mons){
   g.textAlign="center";g.fillStyle="#ffffff";g.font="800 46px 'Barlow Semi Condensed', sans-serif";
   g.fillText(sgTime(grp.at).toUpperCase(),VW/2,70);
   g.fillStyle="#9fb3a8";g.font="700 22px 'Barlow Semi Condensed', monospace";
-  g.fillText(`${S.cave.name} · ${fmtLong(ctx.day)} · ring ${grp.r+1}`.toUpperCase(),VW/2,108);
+  g.fillText(`${S.cave.name} · ${fmtLong(grp.day||ctx.day)} · ring ${grp.r+1}`.toUpperCase(),VW/2,108);
   g.textAlign="left";
   const tiles=gridFor(grp.clips.length);
   grp.clips.forEach((c,i)=>{
@@ -5122,11 +5199,11 @@ async function runDay(ctx,g,{ac,out,job,onPct,onRing}){
   // Each ring is got ready while the one before it plays (the first one during the title card), so there's
   // no wait between rings. A clip that's slow to arrive gets 4 seconds, then the ring goes on without it.
   const ready=gp=>{
-    const vidsP=Promise.all(gp.clips.map(c=>authURL(clipPath(ctx.day,c)).catch(()=>null))).then(urls=>{
+    const vidsP=Promise.all(gp.clips.map(c=>authURL(clipPath(c.day||ctx.day,c)).catch(()=>null))).then(urls=>{
       const vids=urls.map(u=>{if(!u) return null;const v=document.createElement("video");v.muted=true;v.playsInline=true;v.setAttribute("playsinline","");v.preload="auto";v.className="offstage";v.src=u;document.body.appendChild(v);return v;});
       return Promise.all(vids.map(v=>v&&new Promise(res=>{if(v.readyState>=2) return res(v);v.onloadeddata=()=>res(v);v.onerror=()=>{v.remove();res(null);};setTimeout(()=>res(v.readyState>=2?v:(v.remove(),null)),4000);})));
     });
-    const bufsP=ac&&out?Promise.all(gp.clips.map(c=>Promise.race([clipAudio(clipPath(ctx.day,c)),new Promise(r=>setTimeout(r,4000,null))]))):Promise.resolve([]);
+    const bufsP=ac&&out?Promise.all(gp.clips.map(c=>Promise.race([clipAudio(clipPath(c.day||ctx.day,c)),new Promise(r=>setTimeout(r,4000,null))]))):Promise.resolve([]);
     return {vidsP,bufsP};
   };
   const prepared=[];
@@ -5209,6 +5286,38 @@ async function openDay(day){
   // fetch the clips and decode their sound now, while the title card shows
   info.clips.forEach(c=>{const p=clipPath(day,c);authURL(p).catch(()=>{});clipAudio(p);});
 }
+// v87: the whole month's clips, day by day and ring by ring, in one portrait video (a reel)
+const monthName=m=>new Intl.DateTimeFormat("en-GB",{month:"long",year:"numeric",timeZone:"UTC"}).format(new Date(m+"-15T12:00:00Z"));
+function openMonth(){
+  if(!S||!S.cave||!calData) return;
+  const days=Object.keys(calData.days).filter(d=>calData.days[d].clips.length).sort();
+  if(!days.length){toast("No clips this month yet.");return;}
+  stopPlayer();cancelMake();
+  const groups=[], clips=[], people=[];
+  days.forEach(day=>{const info=calData.days[day], cs=info.clips.map(c=>({...c,day}));
+    groupDay(day,{...info,clips:cs}).groups.forEach(gp=>groups.push({...gp,day}));clips.push(...cs);
+    cs.forEach(c=>{if(!people.some(p=>p.pid===c.pid)) people.push(c);});});
+  const secs=Math.round(1.4+groups.reduce((a,gp)=>a+Math.min(CLIP_MAX+.3,Math.max(...gp.clips.map(c=>c.dur||3)))+.25,0));
+  dayCtx={day:days[0],month:calData.month,days:days.length,clips,rings:[],groups,people};
+  $("dayTitle").textContent=`${monthName(calData.month)} reel`;
+  $("daySub").textContent=`${clips.length} clips from ${days.length} ${days.length===1?"day":"days"}, about ${secs<90?secs+" seconds":Math.round(secs/60*2)/2+" minutes"} long. Make video records it as it plays, so keep the app open till it's done.`;
+  const box=$("dayRings");box.replaceChildren();
+  days.forEach(day=>{
+    const row=document.createElement("div");row.className="dring";
+    const b=document.createElement("b");b.textContent=fmtLong(day);row.appendChild(b);
+    const list=document.createElement("div"), seen=new Set();
+    calData.days[day].clips.forEach(c=>{if(seen.has(c.pid)) return;seen.add(c.pid);
+      const sp=document.createElement("span");sp.className="dp";sp.appendChild(monEl(c.monster,c.color,"dance","still"));sp.append(c.name);list.appendChild(sp);});
+    row.appendChild(list);box.appendChild(row);
+  });
+  const segs=$("pSegs");segs.replaceChildren();groups.forEach(()=>{const i=document.createElement("i");i.appendChild(document.createElement("b"));segs.appendChild(i);});
+  $("pPlay").hidden=false;$("pPlay").textContent="▶";$("pPlay").disabled=false;$("pPlay").setAttribute("aria-label","Play the month");
+  $("dayErr").textContent="";$("shareRow").hidden=true;$("makeVid").hidden=false;$("makeVid").textContent="Make video";
+  $("redoClip").hidden=true;$("lofiToggle").checked=lofiOn();$("daySheet").hidden=false;
+  const ctx=dayCtx, g=$("pc").getContext("2d");g.setTransform($("pc").width/VW,0,0,$("pc").height/VH,0,0);
+  dayAssets(ctx).then(m=>{if(dayCtx===ctx&&!playing) drawIntro(g,ctx,m,1);});
+}
+$("monthReel").addEventListener("click",openMonth);
 async function playDay(){
   if(!dayCtx||playing||making) return;
   let ac=null;try{ac=new (window.AudioContext||window.webkitAudioContext)();ac.resume();}catch(e){ac=null;}
@@ -5270,7 +5379,7 @@ async function makeVideo(){
     const blob=await renderVlog(ctx,ac,job,f=>{$("makeBar").style.width=Math.min(100,f*100).toFixed(1)+"%";});
     if(!blob||dayCtx!==ctx) return;
     const ext=blob.type.includes("mp4")?"mp4":"webm", slug=S.cave.name.toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"")||"cave";
-    ctx.file=new File([blob],`${slug}-${ctx.day}.${ext}`,{type:blob.type});
+    ctx.file=new File([blob],`${slug}-${ctx.month?ctx.month+"-reel":ctx.day}.${ext}`,{type:blob.type});
     if(ctx.saveUrl) URL.revokeObjectURL(ctx.saveUrl);
     ctx.saveUrl=URL.createObjectURL(blob);
     const a=$("saveVid");a.href=ctx.saveUrl;a.download=ctx.file.name;
@@ -5288,7 +5397,7 @@ $("makeVid").addEventListener("click",makeVideo);
 $("lofiToggle").addEventListener("change",e=>{lsSet(LS_LOFI,e.target.checked?"1":"0");});
 $("shareVid").addEventListener("click",async()=>{
   if(!dayCtx||!dayCtx.file) return;
-  try{await navigator.share({files:[dayCtx.file],title:`${S.cave.name} · ${fmtLong(dayCtx.day)}`});}
+  try{await navigator.share({files:[dayCtx.file],title:`${S.cave.name} · ${dayCtx.month?monthName(dayCtx.month):fmtLong(dayCtx.day)}`});}
   catch(e){if(e&&e.name!=="AbortError") toast("Sharing didn't work. Tap Save video, then post it from your photos.",4500);}
 });
 
@@ -5296,6 +5405,13 @@ $("shareVid").addEventListener("click",async()=>{
 // Each entry: version, when it went out (Singapore time), what changed, and an optional short comic.
 // Add new updates at the top. Your monster hops in the News button until the newest one has been opened.
 const NEWS=[
+  {id:"v87-reel",v:"v87.0",at:"2026-12-01T18:00",title:"Month reels, catch-up cartoons, a roomier chat, a friendlier farm",changes:[
+    "Days has a Make a month reel button: the whole month's clips, day by day, in one portrait video with the lofi beat. Make video, then save it or share it to Instagram or TikTok.",
+    "Missed a cartoon? The cinema lists this week's and every earlier week's cartoon. Tap one to watch it.",
+    "The chat fills the screen, and the message box grows as you type, so you can see everything you wrote.",
+    "On the farm, your monster waters the plant with a watering can, and a message says what you watered. Each crop shows how much it has grown and how much water it has left, and the plants are redrawn."],panels:[
+    {art:"share",title:"Your month, one reel",text:"Tap Make a month reel in Days, then Make video. Keep the app open while it records."},
+    {art:"cinema",title:"Catch up",text:"Last week's cartoon, and the ones before it, are a tap away in the cinema."}]},
   {id:"v85-build",v:"v85.0–86.0",at:"2026-11-24T12:00",title:"Buildings open right away, and look better",changes:[
     "No more waiting a day: a village building opens the moment the last coin goes in. Anything still being built is open now.",
     "Every building is redrawn, and a building being paid for still fills its blueprint with colour, now with a crane. Its card shows the building on a little stage, how much is paid in big numbers, and who chipped in with their monsters."],panels:[
