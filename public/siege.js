@@ -194,49 +194,77 @@
     });
     panel.appendChild(ul);
   }
+  const STEP = 1000 / 60, FUSE = 156; // physics steps are fixed; a bomb goes off 2.6 s (156 steps) after it's thrown
+  const standing = (h) => ({ blocks: h.blocks.filter((b) => !(h.broken || []).includes(b.id)), mon: h.mon });
   async function startRaid(p) {
     const ammoLeft = Object.keys(cfg.ammo).reduce((n, a) => n + (data.inv[a] || 0), 0);
     if (!ammoLeft) { toast("No ammo. Buy some in the shop."); return show("shop"); }
     let t; try { t = await api(`siege/house?pid=${encodeURIComponent(p.id)}`); } catch (e) { return toast(e.message); }
+    await scene({ target: standing(t.house), from: standing(data.house), owner: t.owner, raider: S.me, weapon: ["cannon", "catapult", "sling"].find((w) => data.inv[w]) || "sling" });
+    Object.assign(R, { p, ammo: Object.keys(cfg.ammo).find((a) => data.inv[a] > 0), left: { ...data.inv } });
+    raidBar();
+  }
+  // v91: play a raid on my house again, shot for shot, on the houses as they stood
+  async function playReplay(id) {
+    let r; try { r = (await api(`siege/replay?id=${encodeURIComponent(id)}`)).raid; } catch (e) { return toast(e.message); }
+    await scene({ target: r.scene.to, from: r.scene.from, owner: S.me, raider: { name: r.name, monster: r.monster ?? 0, color: r.color }, weapon: r.weapon });
+    Object.assign(R, { rec: r, replay: r.shots.slice().sort((a, b) => a.s - b.s) });
+    $q(".sg-bar").replaceChildren(mk("span", "sg-info", `Replay: ${r.name}'s raid on your house`), backBtn("log"));
+  }
+  const backBtn = (to) => { const b = mk("button", "sg-go", "Back"); b.type = "button"; b.addEventListener("click", () => { stopRaid(); show(to); }); return b; };
+  // the field: the target house (physics) on the right, the raider's house (scenery) on the left with the launcher on its roof
+  async function scene({ target, from, owner, raider, weapon }) {
+    stopRaid();
     $q(".sg-panel").hidden = true; cv.hidden = false;
-    await Promise.all([monImg(S.me), monImg(t.owner)]);
+    await Promise.all([monImg(raider), monImg(owner)]);
     const engine = M.Engine.create({ enableSleeping: true }), world = engine.world;
-    const ground = M.Bodies.rectangle(W / 2, GROUND + 60, W * 3, 120, { isStatic: true, friction: 0.9, label: "ground" });
-    M.Composite.add(world, ground);
+    M.Composite.add(world, M.Bodies.rectangle(W / 2, GROUND + 60, W * 3, 120, { isStatic: true, friction: 0.9, label: "ground" }));
     const TX = W - 10 * CELL - 70, blocks = [];
-    t.house.blocks.filter((b) => !t.house.broken.includes(b.id)).forEach((b) => {
+    target.blocks.forEach((b) => {
       const k = blockBox(b, TX), m = MAT[b.m];
       const body = M.Bodies.rectangle(k.cx, k.cy, k.w - 1, k.h - 1, { density: m.density, friction: m.friction, restitution: m.rest, label: "block" });
       body.plugin = { b, hp: m.hp * cfg.shapes[b.s], max: m.hp * cfg.shapes[b.s], x0: k.cx, y0: k.cy, w: k.w, h: k.h };
       M.Sleeping.set(body, true); blocks.push(body);
     });
-    const mon = M.Bodies.circle(TX + t.house.mon.x * CELL + CELL / 2, GROUND - t.house.mon.y * CELL - CELL / 2, CELL * 0.42, { density: 0.002, friction: 0.8, restitution: 0.2, label: "mon" });
+    const mon = M.Bodies.circle(TX + target.mon.x * CELL + CELL / 2, GROUND - target.mon.y * CELL - CELL / 2, CELL * 0.42, { density: 0.002, friction: 0.8, restitution: 0.2, label: "mon" });
     M.Sleeping.set(mon, true);
     M.Composite.add(world, [...blocks, mon]);
-    // my own house on the left (scenery), the launcher on its roof
-    const mine = data.house, AX = 70, top = Math.max(0, ...mine.blocks.filter((b) => !mine.broken.includes(b.id)).flatMap((b) => cellsOf(b).map(([, y]) => y + 1)));
-    const weapon = ["cannon", "catapult", "sling"].find((w) => data.inv[w]) || "sling";
-    R = { p, owner: t.owner, engine, world, blocks, mon, monHit: false, broken: new Set(), shots: [], ball: null, aim: null, settleAt: 0, done: false, weapon,
-      ammo: Object.keys(cfg.ammo).find((a) => data.inv[a] > 0), AX, launch: [AX + 5 * CELL, GROUND - top * CELL - 34], debris: [], left: { ...data.inv } };
+    const AX = 70, top = Math.max(0, ...from.blocks.flatMap((b) => cellsOf(b).map(([, y]) => y + 1)));
+    R = { owner, raider, from, engine, world, blocks, mon, monHit: false, broken: new Set(), shots: [], ball: null, aim: null, done: false, weapon,
+      AX, launch: [AX + 5 * CELL, GROUND - top * CELL - 34], debris: [], left: {}, step: 0 };
     M.Events.on(engine, "collisionStart", (ev) => ev.pairs.forEach(({ bodyA, bodyB }) => { hurt(bodyA, bodyB); hurt(bodyB, bodyA); }));
-    raidBar();
     let last = performance.now(), acc = 0;
     const loop = (now) => {
       if (!R || R.engine !== engine) return;
       acc += Math.min(250, now - last); last = now;
       // fixed steps (the same throw goes the same way), caught up in real time even when frames come slowly
-      for (let i = 0; acc >= 1000 / 60 && i < 15; i++) { M.Engine.update(engine, 1000 / 60); acc -= 1000 / 60; }
-      const dt = 1000 / 60;
-      if (R.ball) {
-        const b = R.ball;
-        if (b.plugin.bomb && !b.plugin.boom && (b.plugin.touched || now - b.plugin.at > 2600)) boom(b);
-        if (b.position.x > W + 200 || b.position.x < -200 || b.position.y > H + 200) { M.Composite.remove(world, b); R.ball = null; }
-      }
-      R.debris = R.debris.filter((d) => (d.t -= dt) > 0);
+      for (let i = 0; acc >= STEP && i < 15; i++) { tick(); acc -= STEP; }
+      R.debris = R.debris.filter((d) => (d.t -= STEP) > 0);
       drawRaid(now);
       raf = requestAnimationFrame(loop);
     };
     raf = requestAnimationFrame(loop);
+  }
+  // one physics step; everything that changes the outcome happens here, counted in steps, so a replay comes out the same
+  function tick() {
+    if (R.replay && R.replay.length && R.replay[0].s <= R.step) { const sh = R.replay.shift(); launch(sh.ammo, sh.a, sh.p); R.aimShow = { a: sh.a, p: sh.p, until: R.step + 30 }; }
+    M.Engine.update(R.engine, STEP); R.step++;
+    const b = R.ball;
+    if (b) {
+      if (b.plugin.bomb && !b.plugin.boom && (b.plugin.touched || R.step - b.plugin.at > FUSE)) boom(b);
+      else if (b.position.x > W + 200 || b.position.x < -200 || b.position.y > H + 200) { M.Composite.remove(R.world, b); R.ball = null; }
+      else if (!b.plugin.bomb) { // a shot that has come to rest (or been rolling for 10 s) is done: it stays where it lies, and the next one can go
+        b.plugin.still = b.isSleeping || b.speed < 0.3 ? (b.plugin.still || 0) + 1 : 0; // a sleeping body keeps its last speed, so check both
+        if (b.plugin.still > 45 || R.step - b.plugin.at > 600) R.ball = null;
+      }
+    }
+    if (R.replay && !R.replay.length && !R.ball && !R.endAt) R.endAt = R.step + 240; // 4 s for things to settle
+    if (R.endAt && R.step >= R.endAt && !R.done) replayEnd();
+  }
+  function replayEnd() {
+    R.done = true;
+    const r = R.rec, again = mk("button", "sg-go", "Watch again"); again.type = "button"; again.addEventListener("click", () => playReplay(r.id));
+    $q(".sg-bar").replaceChildren(mk("span", "sg-info", `${r.name}: ${r.broken} ${r.broken === 1 ? "block" : "blocks"} down${r.hit ? ", hit your monster" : ""}, took ${r.loot} 🪙.`), again, backBtn("log"));
   }
   // damage from a hit: how fast they met, times the other body's weight
   function hurt(a, other) {
@@ -275,12 +303,17 @@
     const fin = mk("button", "sg-go", R.shots.length ? "Finish raid" : "Give up"); fin.type = "button"; fin.addEventListener("click", () => (R.shots.length ? finish() : (stopRaid(), show("raid"))));
     bar.append(ammo, info, fin);
   }
+  function launch(ammo, ang, p) {
+    const a = AMMO[ammo], sp = WEAPON[R.weapon].speed * p, ball = M.Bodies.circle(R.launch[0], R.launch[1], a.r, { density: a.density, restitution: 0.25, friction: 0.5, label: "ball" });
+    ball.plugin = { ammo, bomb: ammo === "bomb", at: R.step };
+    M.Composite.add(R.world, ball); M.Body.setVelocity(ball, { x: Math.cos(ang) * sp, y: Math.sin(ang) * sp });
+    R.ball = ball;
+  }
   function fire(vx, vy, power) {
     if (!R.ammo || !(R.left[R.ammo] > 0) || R.ball || R.shots.length >= cfg.shots) return;
-    const a = AMMO[R.ammo], ball = M.Bodies.circle(R.launch[0], R.launch[1], a.r, { density: a.density, restitution: 0.25, friction: 0.5, label: "ball" });
-    ball.plugin = { ammo: R.ammo, bomb: R.ammo === "bomb", at: performance.now() };
-    M.Composite.add(R.world, ball); M.Body.setVelocity(ball, { x: vx, y: vy });
-    R.ball = ball; R.left[R.ammo]--; R.shots.push({ ammo: R.ammo, a: Math.atan2(vy, vx), p: power });
+    const shot = { ammo: R.ammo, a: +Math.atan2(vy, vx).toFixed(5), p: +power.toFixed(3), s: R.step };
+    launch(shot.ammo, shot.a, shot.p);
+    R.left[R.ammo]--; R.shots.push(shot);
     if (!(R.left[R.ammo] > 0)) R.ammo = Object.keys(cfg.ammo).find((x) => R.left[x] > 0) || null;
     raidBar();
     if (R.shots.length >= cfg.shots || !R.ammo) setTimeout(() => R && !R.done && finish(), 4200);
@@ -288,9 +321,12 @@
   function drawRaid(now) {
     g.setTransform(1, 0, 0, 1, 0, 0);
     sky();
-    const mine = data.house;
-    mine.blocks.filter((b) => !mine.broken.includes(b.id)).forEach((b) => { const k = blockBox(b, R.AX); blockArt(b.m, k.cx, k.cy, k.w, k.h, 0); });
-    monArt(S.me, R.AX + mine.mon.x * CELL + CELL / 2, GROUND - mine.mon.y * CELL - CELL / 2, CELL * 0.42);
+    R.from.blocks.forEach((b) => { const k = blockBox(b, R.AX); blockArt(b.m, k.cx, k.cy, k.w, k.h, 0); });
+    monArt(R.raider, R.AX + R.from.mon.x * CELL + CELL / 2, GROUND - R.from.mon.y * CELL - CELL / 2, CELL * 0.42);
+    if (R.aimShow && R.step < R.aimShow.until) { // a replay: show the pull for a moment
+      const d = R.aimShow.p * 150, px = R.launch[0] - Math.cos(R.aimShow.a) * d, py = R.launch[1] - Math.sin(R.aimShow.a) * d;
+      g.strokeStyle = "#6b3e1f"; g.lineWidth = 5; g.beginPath(); g.moveTo(R.launch[0] - 14, R.launch[1] - 22); g.lineTo(px, py); g.lineTo(R.launch[0] + 14, R.launch[1] - 22); g.stroke();
+    }
     launcherArt(R.launch[0], R.launch[1], R.weapon);
     R.blocks.forEach((b) => { if (!R.broken.has(b.plugin.b.id)) blockArt(b.plugin.b.m, b.position.x, b.position.y, b.plugin.w, b.plugin.h, b.angle, b.plugin.hp / b.plugin.max); });
     monArt(R.owner, R.mon.position.x, R.mon.position.y, CELL * 0.42, R.monHit);
@@ -306,7 +342,7 @@
       if (R.ammo) { g.fillStyle = AMMO[R.ammo].color; g.beginPath(); g.arc(R.aim.p[0], R.aim.p[1], AMMO[R.ammo].r, 0, 7); g.fill(); }
     }
     g.font = "700 26px 'Barlow Semi Condensed',sans-serif"; g.fillStyle = "#1d2b25"; g.textAlign = "right";
-    g.fillText(`${R.owner.name}'s house · ${R.broken.size} blocks down${R.monHit ? " · monster hit!" : ""}`, W - 40, 60);
+    g.fillText(`${R.rec ? `Replay · ${R.raider.name} → your house` : `${R.owner.name}'s house`} · ${R.broken.size} blocks down${R.monHit ? " · monster hit!" : ""}`, W - 40, 60);
   }
   function launcherArt(x, y, w) {
     g.save(); g.translate(x, y); g.strokeStyle = "#1d2b25"; g.lineWidth = 4;
@@ -323,7 +359,7 @@
       if (kind === "down") { const c = cellAt(toBuild(pt)); if (c) tapBuild(c); }
       return;
     }
-    if (!R || R.done) return;
+    if (!R || R.done || R.replay) return;
     const [lx, ly] = R.launch, max = 150;
     if (kind === "down" && Math.hypot(pt[0] - lx, pt[1] - ly) < 160 && !R.ball && R.ammo) { R.aim = { p: [lx, ly], v: [0, 0] }; e.preventDefault(); }
     else if (kind === "move" && R.aim) {
@@ -342,7 +378,7 @@
       const s = await api("siege"); data = s; S.me.coins = s.coins; renderCoins(); coins();
       bar.replaceChildren(mk("span", "sg-info", `💥 ${d.broken.length} blocks down${d.hit ? ", monster hit" : ""}. You looted ${d.loot} coins from ${raid.owner.name}!`));
     } catch (e) { bar.replaceChildren(mk("span", "sg-info", e.message)); }
-    const back = mk("button", "sg-go", "Back"); back.type = "button"; back.addEventListener("click", () => { stopRaid(); show("raid"); }); bar.appendChild(back);
+    bar.appendChild(backBtn("raid"));
   }
   function stopRaid() { if (R) { M.Events.off(R.engine); M.Engine.clear(R.engine); R = null; } cancelAnimationFrame(raf); }
 
@@ -376,7 +412,9 @@
     if (!data.raids.length) { panel.appendChild(mk("p", "sg-note", "Nobody yet. Build it strong!")); return; }
     const ul = mk("ul", "sg-list");
     data.raids.forEach((r) => { const li = mk("li"), dt = new Date(r.at);
-      li.append(mk("b", "", r.name), mk("span", "", `${dt.toLocaleDateString("en-GB", { day: "numeric", month: "short" })} · ${r.broken} blocks down${r.hit ? " · hit your monster" : ""} · took ${r.loot} 🪙`)); ul.appendChild(li); });
+      li.append(mk("b", "", r.name), mk("span", "", `${dt.toLocaleDateString("en-GB", { day: "numeric", month: "short" })} · ${r.broken} blocks down${r.hit ? " · hit your monster" : ""} · took ${r.loot} 🪙`));
+      if (r.replay) { const w = mk("button", "sg-go", "▶ Watch"); w.type = "button"; w.addEventListener("click", () => playReplay(r.id)); li.appendChild(w); }
+      ul.appendChild(li); });
     panel.appendChild(ul);
     if (data.house.broken.length) { const b = mk("button", "sg-go", `Rebuild ${data.house.broken.length} blocks`); b.type = "button"; b.addEventListener("click", () => show("build")); panel.appendChild(b); }
   }

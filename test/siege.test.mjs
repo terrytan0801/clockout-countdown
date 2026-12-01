@@ -73,6 +73,15 @@ assert.equal((await call("POST", "siege/raid", { to: A.id, shots: [{ ammo: "pebb
 s = (await call("GET", "siege", null, A.t)).data;
 assert.deepEqual(s.house.broken.sort(), ["s1", "s5"], "the damage stays");
 assert.equal(s.raids[0].name, "Ben"); assert.equal(s.raids[0].loot, r.data.loot);
+// v91: the raid can be played again: both houses as they stood, and every shot with its step
+assert.equal(s.raids[0].scene, undefined, "the list stays light");
+assert.equal(s.raids[0].replay, true);
+const rp = (await call("GET", `siege/replay?id=${s.raids[0].id}`, null, A.t)).data.raid;
+assert.equal(rp.scene.to.blocks.length, 6, "Ann's house as Ben saw it, before anything fell");
+assert.deepEqual(rp.shots.map((x) => [x.ammo, x.p, x.s]), [["boulder", 0.9, 0], ["pebble", 1, 0]]);
+assert.equal(rp.weapon, "catapult");
+assert.equal((await call("GET", `siege/replay?id=${s.raids[0].id}`, null, B.t)).status, 404, "only your own house's raids");
+assert.equal((await call("GET", "siege/replay?id=../x", null, A.t)).status, 404);
 assert.equal((await call("GET", "siege", null, B.t)).data.inv.boulder, 2, "the boulder was used up");
 const note = (await call("GET", "chat", null, A.t)).data.messages.filter((m) => m.sys).pop();
 assert.match(note.text, /^💥 Ben raided Ann's house: 2 blocks down, a direct hit on the monster/);

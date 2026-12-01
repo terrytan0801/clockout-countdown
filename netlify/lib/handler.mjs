@@ -27,7 +27,9 @@
 //   hbroken/<pid>/<blockId>     0   a block knocked out by a raid; gone until the owner saves (rebuilds) the house
 //   inv/<pid>/<id>/<item>/<n>   0   ammo bought (+n) or fired (-n), and weapons owned (+1); the count is the sum
 //   siegeday/<to>/<day>/<from>  at  <from> raided <to> that day (once a day each)
-//   raid/<to>/<ts>-<rand>       {by,name,color,at,broken,hit,loot,shots}  a raid on <to>'s house (the newest 20 are kept)
+//   raid/<to>/<ts>-<rand>       {id,by,name,color,monster,at,weapon,broken,hit,loot,shots:[{ammo,a,p,s}],scene:{to,from}}
+//                               a raid on <to>'s house (the newest 20 are kept). v91: scene is both houses as they stood
+//                               (standing blocks + monster) and s the physics step each shot left on, so it can be replayed
 //   vapid                      {publicKey, privateKey}
 //   meta/v9                    marks the v8 -> v9 migration as done
 //   clip/<cid>/<day>/<slot>     video bytes (metadata: {type})          Cave Calendar; slot = <pid>.<ring 0-3>
@@ -1569,13 +1571,22 @@ export function makeApp({ store, webpush, now = () => Date.now(), adminKey = nul
               const [h, done, today] = await Promise.all([getJSON(`house/${p.id}`), exists(`siegeday/${p.id}/${day}/${me.id}`), keys(`siegeday/${p.id}/${day}/`)]);
               return { ...publicPerson(p), house: !!h, blocks: h ? h.blocks.length : 0, raidedByMe: done, raidsToday: today.length };
             }))]);
-          const raids = (await Promise.all(raidKs.sort().slice(-10).reverse().map((k) => getJSON(k)))).filter(Boolean);
+          const raids = (await Promise.all(raidKs.sort().slice(-10).reverse().map(async (k) => {
+            const r = await getJSON(k); if (!r) return null;
+            const { scene, shots, ...rest } = r; return { ...rest, id: k.split("/")[2], replay: !!scene }; // the list is light; a replay is fetched on its own
+          }))).filter(Boolean);
           return json({ cfg: SIEGE, house, inv, raids, coins: w.coins, targets });
         }
         if (route === "siege/house" && method === "GET") { // a cave-mate's house, to raid
           const pid = String(url.searchParams.get("pid") || ""), p = /^[\w-]{1,40}$/.test(pid) && (await getPerson(pid));
           if (!p || p.cave !== cid) return json({ error: "They're not in your cave." }, 404);
           return json({ house: await houseOf(p.id), owner: publicPerson(p) });
+        }
+        if (route === "siege/replay" && method === "GET") { // one raid on my house, with everything needed to play it again
+          const id = String(url.searchParams.get("id") || "");
+          const r = /^[0-9]{13}-[0-9a-f]{6}$/.test(id) && (await getJSON(`raid/${me.id}/${id}`));
+          if (!r || !r.scene) return json({ error: "That raid can't be replayed." }, 404);
+          return json({ raid: { ...r, id } });
         }
         if (method !== "POST") return json({ error: "Not found" }, 404);
         if (route === "siege/house") { // save (build, change or repair) my house
@@ -1605,7 +1616,7 @@ export function makeApp({ store, webpush, now = () => Date.now(), adminKey = nul
           if (!owner || owner.cave !== cid) return json({ error: "You can only raid cave-mates' houses." }, 404);
           const weapon = String(body.weapon || "sling"), shots = Array.isArray(body.shots) ? body.shots.slice(0, SIEGE.shots + 1) : [];
           if (!shots.length || shots.length > SIEGE.shots) return json({ error: `Fire 1 to ${SIEGE.shots} shots.` }, 400);
-          const [house, inv, today] = await Promise.all([houseOf(to), invOf(me.id), keys(`siegeday/${to}/${day}/`)]);
+          const [house, inv, today, mine] = await Promise.all([houseOf(to), invOf(me.id), keys(`siegeday/${to}/${day}/`), houseOf(me.id)]);
           if (!house) return json({ error: `${owner.name} hasn't built a house yet.` }, 409);
           if (!(weapon in SIEGE.weapons) || !inv[weapon]) return json({ error: "You don't have that weapon." }, 400);
           const need = {};
@@ -1620,12 +1631,14 @@ export function makeApp({ store, webpush, now = () => Date.now(), adminKey = nul
           const hit = body.hit === true, ow = await wallet(to);
           const worth = broken.reduce((n, id) => n + blockCost(standing.get(id)), 0) * SIEGE.lootPerCoin + (hit ? SIEGE.lootHit : 0);
           const loot = Math.max(0, Math.min(worth, Math.floor(Math.max(0, ow.coins) * SIEGE.lootPct / 100)));
-          const clip = shots.map((sh) => ({ ammo: String(sh.ammo), a: Number(sh.a) || 0, p: Number(sh.p) || 0 }));
+          const clip = shots.map((sh) => ({ ammo: String(sh.ammo), a: Number(sh.a) || 0, p: Math.min(1, Math.max(0, Number(sh.p) || 0)), s: Math.max(0, Math.floor(Number(sh.s) || 0)) }));
+          const standingOf = (h) => h && { blocks: h.blocks.filter((b) => !h.broken.includes(b.id)), mon: h.mon }; // what the raider saw
           await Promise.all([
             ...broken.map((id) => store.setJSON(`hbroken/${to}/${id}`, 0)),
             ...Object.entries(need).map(([a, n]) => addInv(me.id, a, -n)),
             loot ? credit(to, -loot, `raided.${me.id}`) : null, loot ? credit(me.id, loot, `raid.${to}`) : null,
-            store.setJSON(`raid/${to}/${String(t).padStart(13, "0")}-${randomBytes(3).toString("hex")}`, { by: me.id, name: me.name, color: me.color, at: t, weapon, broken: broken.length, hit, loot, shots: clip }),
+            store.setJSON(`raid/${to}/${String(t).padStart(13, "0")}-${randomBytes(3).toString("hex")}`, { by: me.id, name: me.name, color: me.color, monster: me.monster, at: t, weapon, broken: broken.length, hit, loot, shots: clip,
+              scene: { to: standingOf(house), from: standingOf(mine) || { blocks: [], mon: { x: 4, y: 0 } } } }),
           ]);
           await sysChat(cid, `💥 ${me.name} raided ${owner.name}'s house: ${broken.length} ${broken.length === 1 ? "block" : "blocks"} down${hit ? ", a direct hit on the monster" : ""}${loot ? `, ${loot} coins looted` : ""}!`);
           later(ctx, (async () => { const ks = (await keys(`raid/${to}/`)).sort(); await Promise.all(ks.slice(0, Math.max(0, ks.length - 20)).map((k) => store.delete(k))); })());
