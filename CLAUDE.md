@@ -35,7 +35,7 @@ Netlify (site `splendid-gnome-120c81`). README.md has the full history, one para
 
 ## Commands
 
-- `npm test`: 13 test files; each prints "All … checks passed."
+- `npm test`: 14 test files; each prints "All … checks passed."
 - Local server with demo data: `SEED=1 DEV=1 node test/dev-server.mjs 8888` (add `SEED_COINS=n` for coins).
   Demo users Terry, Sukee and others, PIN 1234; admin key `demo-admin` (seeded runs only).
 - Phone screenshots: Playwright with `devices["iPhone 13"]`.

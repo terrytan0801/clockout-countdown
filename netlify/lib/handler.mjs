@@ -22,6 +22,12 @@
 //   kopi/<cid>/<day>/<to>/<from>   at   v89: <from> bought <to> a kopi that day (one each a day; costs COINS.kopi)
 //   cfund/<cid>/<ep>/<id>/<pid>/<coins>  0   v89: coins given towards cartoon episode <ep> (CARTOON_FUND in all)
 //   cfunded/<cid>/<ep>          {at, top, topic}  v89: that episode is paid for; <top> gave the most and picks the topic
+//   Siege (v90): build a house, raid cave-mates' houses
+//   house/<pid>                 {blocks:[{id,m,s,x,y,r}], mon:{x,y}, at}  someone's house (cells; y = 0 is the ground row)
+//   hbroken/<pid>/<blockId>     0   a block knocked out by a raid; gone until the owner saves (rebuilds) the house
+//   inv/<pid>/<id>/<item>/<n>   0   ammo bought (+n) or fired (-n), and weapons owned (+1); the count is the sum
+//   siegeday/<to>/<day>/<from>  at  <from> raided <to> that day (once a day each)
+//   raid/<to>/<ts>-<rand>       {by,name,color,at,broken,hit,loot,shots}  a raid on <to>'s house (the newest 20 are kept)
 //   vapid                      {publicKey, privateKey}
 //   meta/v9                    marks the v8 -> v9 migration as done
 //   clip/<cid>/<day>/<slot>     video bytes (metadata: {type})          Cave Calendar; slot = <pid>.<ring 0-3>
@@ -101,6 +107,38 @@ export const COINS = {
 // v89: the cave pays for the next cartoon together. FILMS_MADE is how many films exist; once the next one is paid for,
 // the fund waits until that film is made (raise FILMS_MADE when it's in the app) before the one after opens.
 export const CARTOON_FUND = 3000, FILMS_MADE = 1;
+// v90: Siege. A house is built on a grid of cells from blocks (b: 1x1) and planks (p: 3 cells, r = 1 stands it up).
+// Blocks cost coins per cell; saving charges what the new house costs beyond what's still standing (so it also repairs).
+// Raids: once a day on each cave-mate, at most raidsPerDay raids on any house a day. Every coin's worth of blocks knocked
+// down loots lootPerCoin coins, a hit on the monster inside lootHit more, never more than lootPct % of the owner's coins.
+export const SIEGE = {
+  cols: 10, rows: 9, maxBlocks: 45, shapes: { b: 1, p: 3 },
+  mats: { wood: 4, stone: 12, glass: 2 },
+  weapons: { sling: 0, catapult: 400, cannon: 1200 },
+  ammo: { pebble: 2, boulder: 10, bomb: 30 },
+  starterAmmo: { pebble: 10 }, shots: 6, raidsPerDay: 3, lootPerCoin: 3, lootHit: 40, lootPct: 10,
+};
+const STARTER_HOUSE = { mon: { x: 4, y: 0 }, blocks: [
+  { id: "s1", m: "wood", s: "b", x: 3, y: 0, r: 0 }, { id: "s2", m: "wood", s: "b", x: 3, y: 1, r: 0 },
+  { id: "s3", m: "wood", s: "b", x: 5, y: 0, r: 0 }, { id: "s4", m: "wood", s: "b", x: 5, y: 1, r: 0 },
+  { id: "s5", m: "glass", s: "b", x: 4, y: 1, r: 0 }, { id: "s6", m: "wood", s: "p", x: 3, y: 2, r: 0 } ] };
+// the cells a block covers, and what it costs
+export const cellsOf = (b) => Array.from({ length: SIEGE.shapes[b.s] || 1 }, (_, i) => (b.r ? [b.x, b.y + i] : [b.x + i, b.y]));
+export const blockCost = (b) => (SIEGE.mats[b.m] || 0) * (SIEGE.shapes[b.s] || 1);
+// a house from the phone, checked: known materials and shapes, inside the grid, nothing overlapping, the monster on a free cell
+export function cleanHouse(h) {
+  if (!h || !Array.isArray(h.blocks) || h.blocks.length > SIEGE.maxBlocks) return null;
+  const used = new Set(), ids = new Set(), blocks = [];
+  for (const raw of h.blocks) {
+    const b = { id: String(raw && raw.id), m: String(raw && raw.m), s: String(raw && raw.s), x: Number(raw && raw.x), y: Number(raw && raw.y), r: raw && raw.r ? 1 : 0 };
+    if (!/^[a-z0-9]{1,8}$/.test(b.id) || ids.has(b.id) || !SIEGE.mats[b.m] || !SIEGE.shapes[b.s] || !Number.isInteger(b.x) || !Number.isInteger(b.y)) return null;
+    for (const [x, y] of cellsOf(b)) { if (x < 0 || y < 0 || x >= SIEGE.cols || y >= SIEGE.rows || used.has(x + "," + y)) return null; used.add(x + "," + y); }
+    ids.add(b.id); blocks.push(b);
+  }
+  const mon = { x: Number(h.mon && h.mon.x), y: Number(h.mon && h.mon.y) };
+  if (!Number.isInteger(mon.x) || !Number.isInteger(mon.y) || mon.x < 0 || mon.y < 0 || mon.x >= SIEGE.cols || mon.y >= SIEGE.rows || used.has(mon.x + "," + mon.y)) return null;
+  return { blocks, mon };
+}
 export const HOME_MAX = 60;
 // Fishing (v45). Each cast hooks one fish, decided by the server; land it and it goes in your bag.
 // w: how common (out of the total), cm: smallest and largest, coins: what Mr. Fishfish pays for a middling one,
@@ -481,6 +519,25 @@ export function makeApp({ store, webpush, now = () => Date.now(), adminKey = nul
   }
   const fishOf = (k, at) => { const seg = k.split("/"); return { id: seg[at], kind: seg[at + 1], size: Number(seg[at + 2]), ...(seg[at + 3] ? { by: seg[at + 3] } : {}) }; };
   const bagOf = async (pid) => (await keys(`bag/${pid}/`)).map((k) => fishOf(k, 2)).filter((f) => FISH[f.kind] || CROPS[f.kind]); // fish and (v50) crops
+  // v90: Siege helpers. Ammo and weapons are counted from ledger-style keys, like coins.
+  async function invOf(pid) {
+    const out = {};
+    for (const k of await keys(`inv/${pid}/`)) { const [, , , item, n] = k.split("/"); out[item] = (out[item] || 0) + (Number(n) || 0); }
+    out.sling = 1; // everyone has a slingshot
+    return out;
+  }
+  const addInv = (pid, item, n) => store.setJSON(`inv/${pid}/${String(now()).padStart(13, "0")}-${randomBytes(3).toString("hex")}/${item}/${n}`, 0);
+  async function houseOf(pid) {
+    const [h, broken] = await Promise.all([getJSON(`house/${pid}`), keys(`hbroken/${pid}/`)]);
+    return h ? { ...h, broken: broken.map((k) => k.split("/")[2]) } : null;
+  }
+  // the first visit: a little wooden hut and ten pebbles, free
+  async function siegeStart(pid) {
+    if (await exists(`house/${pid}`)) return;
+    if (!(await claimKey(`paid/${pid}/siegestart`, 0))) return;
+    await Promise.all([store.setJSON(`house/${pid}`, { ...STARTER_HOUSE, at: now() }),
+      ...Object.entries(SIEGE.starterAmmo).map(([item, n]) => addInv(pid, item, n))]);
+  }
   // v89: the fund for the next cartoon: which episode, how much is in, who gave, and whether it's paid for
   async function cartoonFund(cid) {
     const funded = await keys(`cfunded/${cid}/`), waiting = funded.map((k) => Number(k.split("/")[2])).filter((e) => e > FILMS_MADE).sort((a, b) => a - b)[0];
@@ -1186,7 +1243,8 @@ export function makeApp({ store, webpush, now = () => Date.now(), adminKey = nul
             await dropPersonClips(me.id);
             await stats.forget(me.id);
             await store.delete(`lvl/${me.id}`);
-            await Promise.all([...(await keys(`led/${me.id}/`)), ...(await keys(`paid/${me.id}/`)), ...(await keys(`work/${me.id}/`)), ...(await keys(`bag/${me.id}/`)), `coinbase/${me.id}`, `wv/${me.id}`, `cast/${me.id}`].map((k) => store.delete(k)));
+            await Promise.all([...(await keys(`led/${me.id}/`)), ...(await keys(`paid/${me.id}/`)), ...(await keys(`work/${me.id}/`)), ...(await keys(`bag/${me.id}/`)), `coinbase/${me.id}`, `wv/${me.id}`, `cast/${me.id}`,
+              ...(await keys(`hbroken/${me.id}/`)), ...(await keys(`inv/${me.id}/`)), ...(await keys(`raid/${me.id}/`)), `house/${me.id}`].map((k) => store.delete(k)));
             await Promise.all((await keys(`leave/${me.id}/`)).flatMap((k) => [store.delete(k), store.delete(`dayoff/${k.split("/")[2]}/${me.id}`)]));
             await Promise.all((await keys(`al/${me.id}/`)).map((k) => store.delete(k)));
             const ownsName = (await getJSON(`uname/${nameKey(me.name)}`)) === me.id;
@@ -1497,6 +1555,83 @@ export function makeApp({ store, webpush, now = () => Date.now(), adminKey = nul
           await Promise.all([store.setJSON(`built/${cid}/${kind}/${b.openAt}`, 0), bump(cid)]);
         }
         return json({ village: v, gave: give, now: t });
+      }
+
+      /* ---------- Siege (v90): build a house, raid cave-mates' houses ---------- */
+      if (route === "siege" || route.startsWith("siege/")) {
+        if (!me.cave) return json({ error: "Join a cave first." }, 409);
+        const cid = me.cave, t = now(), day = sgDay(t);
+        if (route === "siege" && method === "GET") {
+          await siegeStart(me.id);
+          const mates = (await caveMembers(cid)).filter((p) => p.id !== me.id);
+          const [house, inv, raidKs, w, targets] = await Promise.all([houseOf(me.id), invOf(me.id), keys(`raid/${me.id}/`), wallet(me.id),
+            Promise.all(mates.map(async (p) => {
+              const [h, done, today] = await Promise.all([getJSON(`house/${p.id}`), exists(`siegeday/${p.id}/${day}/${me.id}`), keys(`siegeday/${p.id}/${day}/`)]);
+              return { ...publicPerson(p), house: !!h, blocks: h ? h.blocks.length : 0, raidedByMe: done, raidsToday: today.length };
+            }))]);
+          const raids = (await Promise.all(raidKs.sort().slice(-10).reverse().map((k) => getJSON(k)))).filter(Boolean);
+          return json({ cfg: SIEGE, house, inv, raids, coins: w.coins, targets });
+        }
+        if (route === "siege/house" && method === "GET") { // a cave-mate's house, to raid
+          const pid = String(url.searchParams.get("pid") || ""), p = /^[\w-]{1,40}$/.test(pid) && (await getPerson(pid));
+          if (!p || p.cave !== cid) return json({ error: "They're not in your cave." }, 404);
+          return json({ house: await houseOf(p.id), owner: publicPerson(p) });
+        }
+        if (method !== "POST") return json({ error: "Not found" }, 404);
+        if (route === "siege/house") { // save (build, change or repair) my house
+          const h = cleanHouse(body);
+          if (!h) return json({ error: "That house doesn't fit: keep every block on the grid, not overlapping, and the monster on a free spot." }, 400);
+          const old = await houseOf(me.id), standing = old ? old.blocks.filter((b) => !old.broken.includes(b.id)).reduce((n, b) => n + blockCost(b), 0) : 0;
+          const cost = Math.max(0, h.blocks.reduce((n, b) => n + blockCost(b), 0) - standing), w = await wallet(me.id);
+          if (w.coins < cost) return json({ error: `That costs ${cost} coins. You have ${Math.max(0, w.coins)}.` }, 402);
+          await store.setJSON(`house/${me.id}`, { ...h, at: t });
+          await Promise.all([...(await keys(`hbroken/${me.id}/`)).map((k) => store.delete(k)), cost ? credit(me.id, -cost, "siege.build") : null]);
+          return json({ house: { ...h, at: t, broken: [] }, cost, coins: w.coins - cost });
+        }
+        if (route === "siege/buy") {
+          const item = String(body.item || ""), isWeapon = item in SIEGE.weapons, n = isWeapon ? 1 : Math.floor(Number(body.n) || 0);
+          if (!isWeapon && !(item in SIEGE.ammo)) return json({ error: "There's no such thing in the shop." }, 400);
+          if (!isWeapon && !(n >= 1 && n <= 50)) return json({ error: "Buy 1 to 50 at a time." }, 400);
+          const [inv, w] = await Promise.all([invOf(me.id), wallet(me.id)]);
+          if (isWeapon && inv[item]) return json({ error: "You already have that." }, 409);
+          const cost = isWeapon ? SIEGE.weapons[item] : SIEGE.ammo[item] * n;
+          if (w.coins < cost) return json({ error: `That costs ${cost} coins. You have ${Math.max(0, w.coins)}.` }, 402);
+          await Promise.all([addInv(me.id, item, n), credit(me.id, -cost, `siege.${item}`)]);
+          inv[item] = (inv[item] || 0) + n;
+          return json({ inv, coins: w.coins - cost });
+        }
+        if (route === "siege/raid") {
+          const to = String(body.to || ""), owner = /^[\w-]{1,40}$/.test(to) && to !== me.id && (await getPerson(to));
+          if (!owner || owner.cave !== cid) return json({ error: "You can only raid cave-mates' houses." }, 404);
+          const weapon = String(body.weapon || "sling"), shots = Array.isArray(body.shots) ? body.shots.slice(0, SIEGE.shots + 1) : [];
+          if (!shots.length || shots.length > SIEGE.shots) return json({ error: `Fire 1 to ${SIEGE.shots} shots.` }, 400);
+          const [house, inv, today] = await Promise.all([houseOf(to), invOf(me.id), keys(`siegeday/${to}/${day}/`)]);
+          if (!house) return json({ error: `${owner.name} hasn't built a house yet.` }, 409);
+          if (!(weapon in SIEGE.weapons) || !inv[weapon]) return json({ error: "You don't have that weapon." }, 400);
+          const need = {};
+          for (const sh of shots) { const a = String(sh && sh.ammo); if (!(a in SIEGE.ammo)) return json({ error: "Unknown ammo." }, 400); need[a] = (need[a] || 0) + 1; }
+          for (const [a, n] of Object.entries(need)) if ((inv[a] || 0) < n) return json({ error: `Not enough ${a}s. Buy more in the shop.` }, 402);
+          if (today.length >= SIEGE.raidsPerDay) return json({ error: `${owner.name}'s house has been raided ${SIEGE.raidsPerDay} times today. Try tomorrow.` }, 409);
+          if (!(await claimKey(`siegeday/${to}/${day}/${me.id}`, t))) return json({ error: `You've already raided ${owner.name} today.` }, 409);
+          // shortcut: the phone reports what fell (the physics runs there); the server only keeps it to blocks that
+          // exist and were standing, and caps the loot. Fine among friends; a server-side re-run would be the upgrade.
+          const standing = new Map(house.blocks.filter((b) => !house.broken.includes(b.id)).map((b) => [b.id, b]));
+          const broken = [...new Set((Array.isArray(body.broken) ? body.broken : []).map(String))].filter((id) => standing.has(id));
+          const hit = body.hit === true, ow = await wallet(to);
+          const worth = broken.reduce((n, id) => n + blockCost(standing.get(id)), 0) * SIEGE.lootPerCoin + (hit ? SIEGE.lootHit : 0);
+          const loot = Math.max(0, Math.min(worth, Math.floor(Math.max(0, ow.coins) * SIEGE.lootPct / 100)));
+          const clip = shots.map((sh) => ({ ammo: String(sh.ammo), a: Number(sh.a) || 0, p: Number(sh.p) || 0 }));
+          await Promise.all([
+            ...broken.map((id) => store.setJSON(`hbroken/${to}/${id}`, 0)),
+            ...Object.entries(need).map(([a, n]) => addInv(me.id, a, -n)),
+            loot ? credit(to, -loot, `raided.${me.id}`) : null, loot ? credit(me.id, loot, `raid.${to}`) : null,
+            store.setJSON(`raid/${to}/${String(t).padStart(13, "0")}-${randomBytes(3).toString("hex")}`, { by: me.id, name: me.name, color: me.color, at: t, weapon, broken: broken.length, hit, loot, shots: clip }),
+          ]);
+          await sysChat(cid, `💥 ${me.name} raided ${owner.name}'s house: ${broken.length} ${broken.length === 1 ? "block" : "blocks"} down${hit ? ", a direct hit on the monster" : ""}${loot ? `, ${loot} coins looted` : ""}!`);
+          later(ctx, (async () => { const ks = (await keys(`raid/${to}/`)).sort(); await Promise.all(ks.slice(0, Math.max(0, ks.length - 20)).map((k) => store.delete(k))); })());
+          return json({ loot, broken, hit });
+        }
+        return json({ error: "Not found" }, 404);
       }
 
       /* ---------- a kopi for a cave-mate (v89) ---------- */

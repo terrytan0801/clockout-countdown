@@ -140,6 +140,8 @@ body.calm .newsbtn .nmon{animation:none!important}
 .homebtn{display:flex;align-items:center;gap:6px;margin-left:auto;border:2px solid var(--ink);border-radius:12px;background:var(--card);color:var(--ink);
   font:700 14px/1 var(--f-mono);padding:0 16px;cursor:pointer;min-height:44px}
 .homebtn svg{width:20px;height:20px}
+.homebtn.siegebtn{margin-left:0;padding:0;width:44px;justify-content:center;font-size:19px;flex:none} /* v90 */
+@media (max-width:420px){.segrow .homebtn:not(.siegebtn) span{display:none}.segrow .homebtn:not(.siegebtn){padding:0 11px}} /* v90: room for the Siege button on small phones */
 .homebtn[aria-pressed="true"]{background:var(--ink);color:var(--card)}
 .mc{width:1.05em;height:1.05em;vertical-align:-.16em;flex:none}
 .coinbtn{display:flex;align-items:center;gap:5px;border:2px solid #b07d12;border-radius:12px;background:#fff8dc;color:#5a3d00;font:700 14px/1 var(--f-mono);padding:0 10px;cursor:pointer;min-height:44px}
@@ -1356,6 +1358,7 @@ body.calm .fsprop span{animation:none}
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 20V11Q3 4 12 4Q21 4 21 11V20Z" fill="currentColor" opacity=".22"/><path d="M3 20V11Q3 4 12 4Q21 4 21 11V20H15V15Q15 12.5 12 12.5Q9 12.5 9 15V20Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>
       <span>Home</span>
     </button>
+    <button class="homebtn siegebtn" id="siegeBtn" type="button" aria-label="Siege: build a house and raid your friends" title="Siege"><span aria-hidden="true">⚔️</span></button>
     </div>
 
     <div class="banner" id="banner" hidden data-html2canvas-ignore>
@@ -1550,7 +1553,7 @@ body.calm .fsprop span{animation:none}
     <span>Staying late? Tap <b>+ OT</b> on your card, then <b>Clock out</b> when you finally leave.</span>
     <span>Tap <b>⚡ Zap</b> on a cave-mate to buzz their phone. Once every 10 minutes per person.</span>
     <span>Twice a day, at random times, everyone's phone rings. Film 2 to 4 seconds of what you're doing; it all lands in <b>Days</b>.</span>
-    <span>v89.0</span>
+    <span>v90.0</span>
   </div>
 </div>
 
@@ -3848,6 +3851,17 @@ async function cropSell(ids,btn){
 $("veggieBtn").addEventListener("click",()=>{showBag(true);$("bagPanel").scrollIntoView({block:"nearest",behavior:"smooth"});});
 $("bagSellCrops").addEventListener("click",e=>cropSell((S.me.bag||[]).filter(f=>f.crop).map(f=>f.id),e.currentTarget));
 
+/* ---- Siege (v90): build a house, raid cave-mates (public/siege.js + the physics engine, loaded on first open) ---- */
+let sgLoad=null;
+const loadScript=src=>new Promise((ok,no)=>{const sc=document.createElement("script");sc.src=src;sc.onload=ok;sc.onerror=()=>no(new Error("Couldn't load the game. Check your connection."));document.head.appendChild(sc);});
+const loadSiege=()=>sgLoad||(sgLoad=(async()=>{
+  const l=document.createElement("link");l.rel="stylesheet";l.href="/siege.css";document.head.appendChild(l);
+  await loadScript("/vendor/matter-0.20.0.min.js");await loadScript("/siege.js");
+})().catch(e=>{sgLoad=null;throw e;}));
+$("siegeBtn").addEventListener("click",async()=>{
+  if(!S||!S.cave){toast("Join a cave first.");return;}
+  try{await loadSiege();SIEGE_GAME.open();}catch(e){toast(e.message);}
+});
 /* ---- the cinema (v83): a new one-minute monster cartoon every week (public/cartoons.js, loaded on first visit) ---- */
 let cineJob=null, ctLoad=null, cineEp=0, cineFilm=null;
 // v88: real films made with Lemo-Opuscar (rendered videos). Each is this week's cartoon from its Monday until a newer one comes.
@@ -5495,6 +5509,12 @@ $("shareVid").addEventListener("click",async()=>{
 // Each entry: version, when it went out (Singapore time), what changed, and an optional short comic.
 // Add new updates at the top. Your monster hops in the News button until the newest one has been opened.
 const NEWS=[
+  {id:"v90-siege",v:"v90.0",at:"2026-12-01T23:00",title:"Siege: build a house, raid your friends",changes:[
+    "Tap ⚔️ next to Home. Build a house on a grid from wood, stone and glass (blocks and planks) with your monster inside. Your first one is a free little hut.",
+    "Raid a cave-mate's house: pull back the slingshot on your own roof and let go. Every block you knock down loots coins from them, a hit on their monster more (never more than 10% of their coins). Once a day each.",
+    "Buy a catapult or a cannon, and pebbles, boulders and bombs in the shop. If your house gets wrecked, save it again to rebuild the broken blocks.",
+    "It's a sideways game: turn your phone, or it turns itself."],panels:[
+    {art:"together",title:"Siege",text:"Build it strong. Then knock your friends' houses down."}]},
   {id:"v89-coins",v:"v89.0",at:"2026-12-01T22:00",title:"Buy a kopi, pay for the next cartoon",changes:[
     "Tap ☕ Kopi on a cave-mate's card (then tap again) to buy them a kopi for 20 coins. They get a cup on their card for the day, and the chat says who bought it. One each a day.",
     "In the cinema, the cave can pay for the next cartoon together: 3,000 coins. Whoever gives the most stars in it and picks what it's about."],panels:[
