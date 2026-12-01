@@ -271,6 +271,7 @@ body.calm .newsbtn .nmon{animation:none!important}
 .cine-cmt-list li time{float:right;font:11px/1.6 var(--f-mono);color:#a99bbd;margin-left:8px}
 .cine-cmt-list .none{background:none;color:#a99bbd;text-align:center;font-size:13px}
 .cine .cine-cmt-form{display:flex;flex-direction:row;gap:8px}
+.cine .ct-film{display:block;width:100%;height:100%;object-fit:contain;background:#000}
 /* v87: catch up on past weeks' cartoons */
 .cine-eps{display:flex;gap:6px;overflow-x:auto;width:min(560px,100%);margin:0 auto;padding-bottom:2px;scrollbar-width:none}
 .cine .cine-eps button{flex:none;width:auto;min-height:44px;padding:6px 12px;border:1.5px solid rgba(255,255,255,.3);border-radius:10px;background:rgba(255,255,255,.06);color:#fff;font:700 12px/1.25 var(--f-mono);text-align:left;cursor:pointer}
@@ -1531,7 +1532,7 @@ body.calm .fsprop span{animation:none}
     <span>Staying late? Tap <b>+ OT</b> on your card, then <b>Clock out</b> when you finally leave.</span>
     <span>Tap <b>⚡ Zap</b> on a cave-mate to buzz their phone. Once every 10 minutes per person.</span>
     <span>Twice a day, at random times, everyone's phone rings. Film 2 to 4 seconds of what you're doing; it all lands in <b>Days</b>.</span>
-    <span>v87.0</span>
+    <span>v88.0</span>
   </div>
 </div>
 
@@ -3827,7 +3828,10 @@ $("veggieBtn").addEventListener("click",()=>{showBag(true);$("bagPanel").scrollI
 $("bagSellCrops").addEventListener("click",e=>cropSell((S.me.bag||[]).filter(f=>f.crop).map(f=>f.id),e.currentTarget));
 
 /* ---- the cinema (v83): a new one-minute monster cartoon every week (public/cartoons.js, loaded on first visit) ---- */
-let cineJob=null, ctLoad=null, cineEp=0;
+let cineJob=null, ctLoad=null, cineEp=0, cineFilm=null;
+// v88: real films made with Lemo-Opuscar (rendered videos). Each is this week's cartoon from its Monday until a newer one comes.
+const FILMS=[{from:"2026-11-30",title:"How to Survive Monday",src:"/cartoons/ep1-monday.mp4",poster:"/cartoons/ep1-monday.jpg"}];
+const filmNow=()=>{const d=new Date(S.day+"T12:00:00Z"), mon=new Date(d-((d.getUTCDay()+6)%7)*864e5).toISOString().slice(0,10);return FILMS.filter(f=>f.from<=mon).pop()||null;};
 const loadCartoons=()=>ctLoad||(ctLoad=new Promise((ok,no)=>{
   const l=document.createElement("link");l.rel="stylesheet";l.href="/cartoons.css";document.head.appendChild(l);
   const sc=document.createElement("script");sc.src="/cartoons.js";sc.onload=ok;sc.onerror=()=>{ctLoad=null;no(new Error("Couldn't load the cartoon. Check your connection."));};document.head.appendChild(sc);
@@ -3845,11 +3849,20 @@ async function openCinema(){
 // v87: weeks back = 0 for this week's cartoon, 1 for last week's, and so on (one for each episode there is)
 function showCineEp(back){
   if(cineJob) cineJob.cancel=true;
-  const n=CARTOONS.EPISODES.length, i=CARTOONS.pick(S.day)-back;cineEp=(i%n+n)%n;
-  CARTOONS.poster($("cineStage"),cineCast(),cineEp);
+  const n=CARTOONS.EPISODES.length, film=filmNow(), i=CARTOONS.pick(S.day)-back;cineEp=(i%n+n)%n;
+  cineFilm=back===0&&film?film:null;
+  if(cineFilm){ // the film: a video on the same 9:16 screen
+    const v=document.createElement("video");v.className="ct-film";v.src=cineFilm.src;v.poster=cineFilm.poster;v.preload="metadata";v.playsInline=true;v.setAttribute("playsinline","");
+    v.addEventListener("ended",()=>{$("cinePlay").hidden=false;$("cinePlay").textContent="↻";});
+    $("cineStage").replaceChildren(v);
+  }else CARTOONS.poster($("cineStage"),cineCast(),cineEp);
   $("cineTitle").textContent=back?(back===1?"Last week's cartoon":`${back} weeks ago`):"This week's cartoon";
-  $("cineSub").textContent=`Episode ${cineEp+1}: ${CARTOONS.EPISODES[cineEp].title}`+(back?"":" · a new one every Monday");
+  $("cineSub").textContent=cineFilm?`${cineFilm.title} · a new one every Monday`:`Episode ${cineEp+1}: ${CARTOONS.EPISODES[cineEp].title}`+(back?"":" · a new one every Monday");
   $("cinePlay").hidden=false;$("cinePlay").textContent="▶";
+  const chip=(b,label,sub)=>{const bt=document.createElement("button");bt.type="button";bt.setAttribute("aria-pressed",String(b===back));
+    bt.append(label,Object.assign(document.createElement("small"),{textContent:sub}));bt.addEventListener("click",()=>showCineEp(b));return bt;};
+  // with a film this week, the live cartoons follow as last week, 2 weeks ago… (all of them, so none is lost)
+  if(film){$("cineEps").replaceChildren(chip(0,"This week",film.title),...Array.from({length:n},(_,k)=>{const b=k+1,j=((CARTOONS.pick(S.day)-b)%n+n)%n;return chip(b,b===1?"Last week":`${b} weeks ago`,CARTOONS.EPISODES[j].title);}));return;}
   $("cineEps").replaceChildren(...Array.from({length:n},(_,b)=>{
     const j=((CARTOONS.pick(S.day)-b)%n+n)%n, bt=document.createElement("button");bt.type="button";
     bt.setAttribute("aria-pressed",String(b===back));bt.append(b?(b===1?"Last week":`${b} weeks ago`):"This week",Object.assign(document.createElement("small"),{textContent:CARTOONS.EPISODES[j].title}));
@@ -3879,13 +3892,15 @@ $("cineCmtForm").addEventListener("submit",async e=>{
   if(!text) return;
   btn.disabled=true;
   try{
-    const ep=window.CARTOONS?CARTOONS.EPISODES[cineEp].title:"";
+    const ep=cineFilm?cineFilm.title:window.CARTOONS?CARTOONS.EPISODES[cineEp].title:"";
     const d=await api("cartoon/comments",{text,ep});inp.value="";
     const ul=$("cineCmtList");ul.querySelector(".none")?.remove();ul.appendChild(renderCineComment(d.comment));ul.scrollTop=ul.scrollHeight;
   }catch(err){$("cineSub").textContent=err.message;}
   finally{btn.disabled=false;}
 });
 async function playCinema(){
+  const v=$("cineStage").querySelector("video");
+  if(v){$("cinePlay").hidden=true;v.currentTime=v.ended?0:v.currentTime;v.play().catch(()=>{$("cinePlay").hidden=false;});return;}
   if(cineJob||!window.CARTOONS) return;
   let ac=null;try{ac=new (window.AudioContext||window.webkitAudioContext)();ac.resume();}catch(e){ac=null;}
   const job={cancel:false,timers:[]};cineJob=job;$("cinePlay").hidden=true;
@@ -3893,9 +3908,9 @@ async function playCinema(){
   catch(e){if(e!==CARTOONS.STOP) $("cineSub").textContent="The cartoon stopped. Tap play to try again.";}
   finally{if(ac) ac.close().catch(()=>{});if(cineJob===job) cineJob=null;if(!$("cineView").hidden){$("cinePlay").hidden=false;$("cinePlay").textContent=job.cancel?"▶":"↻";}}
 }
-function closeCinema(){if(cineJob) cineJob.cancel=true;$("cineView").hidden=true;document.body.classList.remove("fishing");}
+function closeCinema(){if(cineJob) cineJob.cancel=true;$("cineStage").querySelector("video")?.pause();$("cineView").hidden=true;document.body.classList.remove("fishing");}
 $("cinePlay").addEventListener("click",playCinema);
-$("cineStage").addEventListener("click",()=>{if(cineJob) cineJob.cancel=true;});
+$("cineStage").addEventListener("click",()=>{if(cineJob) cineJob.cancel=true;const v=$("cineStage").querySelector("video");if(v&&!v.paused){v.pause();$("cinePlay").hidden=false;$("cinePlay").textContent="▶";}});
 $("cineClose").addEventListener("click",closeCinema);
 (function(){
   const L=$("sceneLayer"), clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
@@ -5405,9 +5420,12 @@ $("shareVid").addEventListener("click",async()=>{
 // Each entry: version, when it went out (Singapore time), what changed, and an optional short comic.
 // Add new updates at the top. Your monster hops in the News button until the newest one has been opened.
 const NEWS=[
-  {id:"v87-reel",v:"v87.0",at:"2026-12-01T18:00",title:"Crayon cartoons, month reels, a roomier chat, a friendlier farm",changes:[
+  {id:"v88-film",v:"v88.0",at:"2026-12-01T20:00",title:"A real cartoon at the cinema",changes:[
+    "This week's cartoon is a proper little film: \"How to Survive Monday\", a 1950s-style guide for office monsters. Terry, Sukee and Shunyi follow five polite steps, and Eugene turns up at step three. With voices, a jazz band and sound.",
+    "Earlier weeks' cartoons are still in the list under it."],panels:[
+    {art:"cinema",title:"Now showing",text:"How to Survive Monday. Five steps. One Eugene."}]},
+  {id:"v87-reel",v:"v87.0",at:"2026-12-01T18:00",title:"Month reels, catch-up cartoons, a roomier chat, a friendlier farm",changes:[
     "Days has a Make a month reel button: the whole month's clips, day by day, in one portrait video with the lofi beat. Make video, then save it or share it to Instagram or TikTok.",
-    "The cartoons are now drawn in wax crayon on paper, like a picture book: wobbly lines that wiggle as they play, crayon grain and hand-written words. Same jokes, same monsters, same Eugene.",
     "Missed a cartoon? The cinema lists this week's and every earlier week's cartoon. Tap one to watch it.",
     "The chat fills the screen, and the message box grows as you type, so you can see everything you wrote.",
     "On the farm, your monster waters the plant with a watering can, and a message says what you watered. Each crop shows how much it has grown and how much water it has left, and the plants are redrawn."],panels:[
