@@ -1,4 +1,4 @@
-# Clock-out Countdown · v92.0
+# Clock-out Countdown · v93.0
 
 A phone app (PWA) where friends live together in a **cave** and count down to clock-out.
 
@@ -279,6 +279,8 @@ All the numbers are in `COINS` and `SHOP` at the top of `netlify/lib/handler.mjs
 **v91.** Raid replays. Each raid record keeps both houses as they stood (`scene.to`, `scene.from`: the standing blocks and the monster, taken by the server) and every shot as angle, power and the physics step it left on (`s`); the list in `GET /api/siege` leaves them out, and `GET /api/siege/replay?id=` hands one raid on your own house back. Everything that decides a raid now counts physics steps, not clock time (shots, the bomb's 156-step fuse, a shot counting as finished once it has been still for 45 steps or out for 600), so the replay runs the same steps and comes out block for block the same (checked: 12 of 12 blocks, monster hit, on a three-shot raid). That also fixed a bug where a shot lying on the ground stopped the next one from being fired.
 
 **v92.** Siege houses are built freely under gravity instead of on a grid. The *My house* view is a Matter.js sandbox on a 600×620 plot: tap to drop a piece (block, plank, beam, triangle or log, in wood, stone or glass), drag pieces (static while held), tap one to turn it 15° or remove it; up to 80 pieces. A house is saved as the pieces where they came to rest (`house/<pid>` `{pieces:[{id,m,s,x,y,a}], mon}`: x from the plot's left edge, y height above the ground, angle), checked by `cleanHouse` (known shapes and materials, on the plot); a piece costs its material's price times its size (`SIEGE.shapes[s].u`). Raids and replays build the same bodies from those numbers (pieces start asleep), the launcher sits on the raider's highest piece, and a piece counts as down when it breaks, moves over 66 px or turns more than about 50°. Grid houses from v90-91 (dev only) start over as the hut.
+
+**v93.** Siege looks better. Each material and shape is painted once into a 2× texture (`sprite`) and stamped turned wherever it's drawn: wood boards with grain, knots and nails, logs with bark and rings, stone in courses of bricks with mortar and speckles, glass with a frame and shine, all with a light bevel and an outline. Hurt pieces get jagged cracks (the same for the same piece each time) and darken; pieces near the ground cast a soft shadow; debris flies as turning chips. The backdrop (sky, sun, clouds, two rows of hills with trees, grass blades, soil with pebbles) is painted once and stamped each frame, so it costs nothing per frame.
 
 **Fluff's Cloud Shield (v50).** Fluff's power is now Cloud Shield (it keeps the weather too): zaps take 20% less of a Fluff's coins at Lv1, 40% less at Lv2, and at Lv3 the first grab of each day is blocked entirely.
 
