@@ -34,78 +34,91 @@ assert.equal(blockCost({ m: "stone", s: "l" }), SIEGE.mats.stone * 3);
 
 /* ---------- the first visit: a free hut and ten pebbles ---------- */
 let s = (await call("GET", "siege", null, A.t)).data;
-assert.equal(s.house.pieces.length, 7, "a little hut");
-assert.equal(s.inv.pebble, SIEGE.starterAmmo.pebble);
+assert.equal(s.house.pieces.length, 8, "a little hut, with a slingshot on it");
+assert.deepEqual(s.house.pieces.filter((b) => b.m === "weapon").map((b) => b.s), ["sling"]);
 assert.equal(s.inv.sling, 1, "everyone has a slingshot");
+assert.equal(s.inv.stone, undefined, "v94: no free ammo, it's all bought");
 assert.equal(await coins(A), 0, "the hut is free");
-await call("GET", "siege", null, A.t);
-assert.equal((await call("GET", "siege", null, A.t)).data.inv.pebble, SIEGE.starterAmmo.pebble, "only once");
 assert.deepEqual(s.targets.map((p) => [p.name, p.house]), [["Ben", false]], "cave-mates are the targets");
 
 // a grid house from v90-91 (dev only) starts over as the hut
 store._m.set(`house/${B.id}`, JSON.stringify({ blocks: [{ id: "a", m: "wood", s: "b", x: 0, y: 0, r: 0 }], mon: { x: 4, y: 0 } }));
-assert.equal((await call("GET", "siege", null, B.t)).data.house.pieces.length, 7);
+assert.equal((await call("GET", "siege", null, B.t)).data.house.pieces.length, 8);
 
-/* ---------- building costs coins: only what's new ---------- */
-const hut = s.house;
+/* ---------- building costs coins: only what's new; weapons are placed free but must be owned ---------- */
+const hut = s.house, plain = hut.pieces.filter((b) => b.m !== "weapon");
 const bigger = { mon: hut.mon, pieces: [...hut.pieces, { id: "n1", m: "stone", s: "b", x: 40, y: 22, a: 0 }] };
 assert.equal((await call("POST", "siege/house", bigger, A.t)).status, 402, "no coins, no stone");
-give(A, 500);
+give(A, 2500);
 let r = await call("POST", "siege/house", bigger, A.t);
 assert.equal(r.data.cost, SIEGE.mats.stone, "only the new stone block is paid for");
-assert.equal(await coins(A), 500 - SIEGE.mats.stone);
+assert.equal(await coins(A), 2500 - SIEGE.mats.stone);
 r = await call("POST", "siege/house", { mon: hut.mon, pieces: hut.pieces }, A.t);
 assert.equal(r.data.cost, 0, "taking a piece away costs nothing");
 assert.equal((await call("POST", "siege/house", { mon: { x: 9999, y: 0 }, pieces: [] }, A.t)).status, 400);
+const withCannon = { mon: hut.mon, pieces: [...hut.pieces, { id: "wc", m: "weapon", s: "cannon", x: 120, y: 30, a: 0 }] };
+assert.equal((await call("POST", "siege/house", withCannon, A.t)).status, 400, "a cannon you don't own");
+assert.equal((await call("POST", "siege/buy", { item: "cannon" }, A.t)).data.inv.cannon, 1);
+assert.equal((await call("POST", "siege/house", withCannon, A.t)).data.cost, 0, "placing a weapon you own is free");
+assert.equal(cleanHouse({ pieces: [{ id: "a", m: "weapon", s: "cannon", x: 1, y: 30, a: 0 }, { id: "b", m: "weapon", s: "cannon", x: 200, y: 30, a: 0 }], mon: { x: 10, y: 22 } }), null, "one of each weapon");
+assert.equal((await call("POST", "siege/house", { mon: hut.mon, pieces: [...hut.pieces, { id: "rr", m: "wood", s: "r", x: 50, y: 8, a: 0 }] }, A.t)).status, 400, "rubble can't be added");
 
-/* ---------- the shop ---------- */
-give(B, 2000);
+/* ---------- the shop: shared ammo ---------- */
+give(B, 3000);
 await call("GET", "siege", null, B.t);
-assert.equal((await call("POST", "siege/buy", { item: "boulder", n: 3 }, B.t)).data.inv.boulder, 3);
-assert.equal(await coins(B), 2000 - 3 * SIEGE.ammo.boulder);
-assert.equal((await call("POST", "siege/buy", { item: "catapult" }, B.t)).data.inv.catapult, 1);
-assert.equal((await call("POST", "siege/buy", { item: "catapult" }, B.t)).status, 409, "a weapon is bought once");
-assert.equal((await call("POST", "siege/buy", { item: "boulder", n: 99 }, B.t)).status, 400);
+assert.equal((await call("POST", "siege/buy", { item: "iron", n: 3 }, B.t)).data.inv.iron, 3);
+assert.equal(await coins(B), 3000 - 3 * SIEGE.ammo.iron);
+await call("POST", "siege/buy", { item: "stone", n: 10 }, B.t); await call("POST", "siege/buy", { item: "zap", n: 1 }, B.t);
+assert.equal((await call("POST", "siege/buy", { item: "fan" }, B.t)).data.inv.fan, 1);
+assert.equal((await call("POST", "siege/buy", { item: "fan" }, B.t)).status, 409, "a weapon is bought once");
+assert.equal((await call("POST", "siege/buy", { item: "iron", n: 99 }, B.t)).status, 400);
 assert.equal((await call("POST", "siege/buy", { item: "laser" }, B.t)).status, 400);
 
-/* ---------- a raid ---------- */
+/* ---------- a raid: the house is left as it fell ---------- */
 const before = { a: await coins(A), b: await coins(B) };
-assert.equal((await call("POST", "siege/raid", { to: A.id, shots: [{ ammo: "bomb" }] }, B.t)).status, 402, "no bombs bought");
-assert.equal((await call("POST", "siege/raid", { to: A.id, weapon: "cannon", shots: [{ ammo: "pebble" }] }, B.t)).status, 400, "no cannon");
-r = await call("POST", "siege/raid", { to: A.id, weapon: "catapult", shots: [{ ammo: "boulder", a: -0.5, p: 0.9 }, { ammo: "pebble", a: -0.4, p: 1 }], broken: ["s1", "s5", "s5", "nope"], hit: true }, B.t);
+assert.equal((await call("POST", "siege/raid", { to: A.id, shots: [{ w: "sling", ammo: "bomb" }] }, B.t)).status, 402, "no bombs bought");
+assert.equal((await call("POST", "siege/raid", { to: A.id, shots: [{ w: "cannon", ammo: "stone" }] }, B.t)).status, 400, "no cannon");
+assert.equal((await call("POST", "siege/raid", { to: A.id, shots: [{ w: "fan" }, { w: "fan" }] }, B.t)).status, 400, "the fan works once a raid");
+const shots = [{ w: "sling", ammo: "iron", a: -0.5, p: 0.9, s: 10 }, { w: "fan", s: 300 }, { w: "sling", ammo: "zap", x: 1250, s: 500 }, { w: "sling", ammo: "stone", a: -0.4, p: 1, s: 700, k: 760 }];
+r = await call("POST", "siege/raid", { to: A.id, shots, broken: ["s1", "s5", "s5", "nope"], down: ["s7"], hit: true,
+  end: [{ id: "s7", x: 330, y: 22, a: 1.57 }, { id: "s6", x: 900, y: 10, a: 0 }], endMon: { x: 310, y: 20 } }, B.t);
 assert.equal(r.status, 200);
-assert.deepEqual(r.data.broken, ["s1", "s5"], "only real, standing blocks count, once");
-const worth = (blockCost({ m: "wood", s: "b" }) + blockCost({ m: "glass", s: "b" })) * SIEGE.lootPerCoin + SIEGE.lootHit;
-const cap = Math.floor(before.a * SIEGE.lootPct / 100);
-assert.equal(r.data.loot, Math.min(worth, cap), "loot is capped at 10% of the owner's coins");
+assert.deepEqual(r.data.broken.sort(), ["s1", "s5", "s7"], "broken and knocked over count, real pieces only, once");
+const worth = (blockCost({ m: "wood", s: "b" }) + blockCost({ m: "glass", s: "b" }) + blockCost({ m: "wood", s: "t" })) * SIEGE.lootPerCoin + SIEGE.lootHit;
+assert.equal(r.data.loot, Math.min(worth, Math.floor(before.a * SIEGE.lootPct / 100)), "loot is capped at 10% of the owner's coins");
 assert.equal(await coins(A), before.a - r.data.loot); assert.equal(await coins(B), before.b + r.data.loot);
-assert.equal((await call("POST", "siege/raid", { to: A.id, shots: [{ ammo: "pebble" }] }, B.t)).status, 409, "once a day");
+assert.equal((await call("POST", "siege/raid", { to: A.id, shots: [{ w: "sling", ammo: "stone" }] }, B.t)).status, 409, "once a day");
 s = (await call("GET", "siege", null, A.t)).data;
-assert.deepEqual(s.house.broken.sort(), ["s1", "s5"], "the damage stays");
+const after = new Map(s.house.pieces.map((b) => [b.id, b]));
+assert.ok(!after.has("s1") && !after.has("s5"), "broken pieces are gone");
+assert.equal(s.house.pieces.filter((b) => b.s === "r").length, 4, "two chunks of rubble for each");
+assert.deepEqual([after.get("s7").x, after.get("s7").a], [330, 1.57], "a knocked-over piece stays where it fell");
+assert.ok(!after.has("s6"), "knocked off the plot: gone");
+assert.deepEqual(s.house.mon, { x: 310, y: 20 });
 assert.equal(s.raids[0].name, "Ben"); assert.equal(s.raids[0].loot, r.data.loot);
-// v91: the raid can be played again: both houses as they stood, and every shot with its step
+// v91: the raid can be played again: the house as it stood before, and every shot with its step
 assert.equal(s.raids[0].scene, undefined, "the list stays light");
-assert.equal(s.raids[0].replay, true);
 const rp = (await call("GET", `siege/replay?id=${s.raids[0].id}`, null, A.t)).data.raid;
-assert.equal(rp.scene.to.pieces.length, 7, "Ann's house as Ben saw it, before anything fell");
-assert.deepEqual(rp.shots.map((x) => [x.ammo, x.p, x.s]), [["boulder", 0.9, 0], ["pebble", 1, 0]]);
-assert.equal(rp.weapon, "catapult");
+assert.equal(rp.scene.to.pieces.length, 9, "Ann's house as Ben saw it, before anything fell");
+assert.deepEqual(rp.shots.map((x) => [x.w, x.ammo, x.s, x.k, x.x]), [["sling", "iron", 10, undefined, undefined], ["fan", undefined, 300, undefined, undefined], ["sling", "zap", 500, undefined, 1250], ["sling", "stone", 700, 760, undefined]]);
 assert.equal((await call("GET", `siege/replay?id=${s.raids[0].id}`, null, B.t)).status, 404, "only your own house's raids");
 assert.equal((await call("GET", "siege/replay?id=../x", null, A.t)).status, 404);
-assert.equal((await call("GET", "siege", null, B.t)).data.inv.boulder, 2, "the boulder was used up");
+const inv = (await call("GET", "siege", null, B.t)).data.inv;
+assert.deepEqual([inv.iron, inv.zap, inv.stone, inv.fan], [2, 0, 9, 1], "ammo is used up; the fan is kept");
 const note = (await call("GET", "chat", null, A.t)).data.messages.filter((m) => m.sys).pop();
-assert.match(note.text, /^💥 Ben raided Ann's house: 2 pieces down, a direct hit on the monster/);
-// repairing: saving the same house again pays for what fell
-const bA = await coins(A);
-r = await call("POST", "siege/house", { mon: hut.mon, pieces: hut.pieces }, A.t);
-assert.equal(r.data.cost, SIEGE.mats.wood + SIEGE.mats.glass, "rebuilding pays for the fallen pieces");
-assert.equal(await coins(A), bA - r.data.cost);
-assert.deepEqual(r.data.house.broken, []);
+assert.match(note.text, /^💥 Ben raided Ann's house: 3 pieces down, a direct hit on the monster/);
+// clearing rubble is free; rebuilding pays for new pieces
+const bA = await coins(A), cleared = s.house.pieces.filter((b) => b.s !== "r");
+r = await call("POST", "siege/house", { mon: s.house.mon, pieces: cleared }, A.t);
+assert.equal(r.data.cost, 0, "clearing rubble is free");
+r = await call("POST", "siege/house", { mon: s.house.mon, pieces: [...cleared, { id: "n2", m: "wood", s: "b", x: 256, y: 22, a: 0 }] }, A.t);
+assert.equal(r.data.cost, SIEGE.mats.wood, "a new block is paid for");
+assert.equal(await coins(A), bA - SIEGE.mats.wood);
 // the next day Ben can raid again; outsiders never can
 clock = SG(2, 10);
-assert.equal((await call("POST", "siege/raid", { to: A.id, shots: [{ ammo: "pebble" }] }, B.t)).status, 200);
-assert.equal((await call("POST", "siege/raid", { to: A.id, shots: [{ ammo: "pebble" }] }, X.t)).status, 409, "Xen has no cave");
-assert.equal((await call("GET", `siege/house?pid=${A.id}`, null, B.t)).data.house.pieces.length, 7, "a cave-mate's house can be looked at");
+assert.equal((await call("POST", "siege/raid", { to: A.id, shots: [{ w: "sling", ammo: "stone" }] }, B.t)).status, 200);
+assert.equal((await call("POST", "siege/raid", { to: A.id, shots: [{ w: "sling", ammo: "stone" }] }, X.t)).status, 409, "Xen has no cave");
+assert.ok((await call("GET", `siege/house?pid=${A.id}`, null, B.t)).data.house.pieces.length > 0, "a cave-mate's house can be looked at");
 
 /* ---------- deleting the account removes the house ---------- */
 await call("POST", "me", { action: "delete" }, A.t);

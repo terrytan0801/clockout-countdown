@@ -39,3 +39,4 @@
 .sg-info{flex:1;min-width:180px;font:12.5px/1.35 var(--f-mono);color:#d8cfe6}
 .sg .sg-go{flex:none;min-height:44px;padding:0 16px;border-radius:10px;border:0;background:#ffd34d;color:#120d18;font:800 14px/1 var(--f-mono);cursor:pointer;margin-left:auto}
 .sg .sg-go[disabled]{background:rgba(255,255,255,.15);color:#d8cfe6;cursor:default}
+.sg-item canvas{display:block;width:120px;height:90px;margin:0 auto 2px} /* v94: weapon pictures in the shop */
