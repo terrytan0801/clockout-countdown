@@ -3,6 +3,9 @@
    v94: big weapons you place in your house (slingshot, cannon, mortar, ballista, rocket launcher, giant fan, magnet),
    shared ammo that's all bought (stone, iron ball, bomb, fire pot, cluster shot, ZUPPER ZAP from the sky), and a raid
    leaves the house as it fell: rubble stays until the owner taps it away.
+   v95: plays like an artillery game: drag to set the angle, hold FIRE to charge the power, the camera follows the
+   shot, hits shake the screen and throw sparks and damage numbers, sound and a battle tune made with Web Audio,
+   and game-style menus over a full-screen field.
    Loaded on first open, with Matter.js (public/vendor). Uses the app's api, S, toast, renderCoins, monImage.
    Landscape only: on a phone held upright the whole game is turned sideways, and taps are turned back. */
 (function () {
@@ -35,7 +38,8 @@
     zap: { name: "ZUPPER ZAP", desc: "Tap their house: lightning strikes from the sky." },
   };
   const MON_R = 19;
-  let cfg = null, data = null, view = "build", root = null, cv = null, g = null, raf = 0, monImgs = {};
+  const RAD = Math.PI / 180;
+  let cfg = null, data = null, view = "home", root = null, cv = null, g = null, raf = 0, monImgs = {}, VW = W; // VW: the canvas is as wide as the screen's shape needs
   const $q = (sel) => root.querySelector(sel);
   const mk = (tag, cls, txt) => { const e = document.createElement(tag); if (cls) e.className = cls; if (txt != null) e.textContent = txt; return e; };
   const rid = () => Math.random().toString(36).slice(2, 8);
@@ -47,35 +51,50 @@
   /* ---------- the screen ---------- */
   function build() {
     root = mk("div", "sg"); root.id = "siegeView";
-    root.innerHTML = `<div class="sg-wrap"><div class="sg-top"><button type="button" class="sg-x" aria-label="Leave Siege">✕</button><b>Siege</b>
-      <div class="sg-tabs" role="tablist"><button type="button" data-v="build">My house</button><button type="button" data-v="raid">Raid</button><button type="button" data-v="shop">Shop</button><button type="button" data-v="log">Who raided me</button></div>
-      <span class="sg-coins"></span></div>
-      <div class="sg-body"><canvas width="${W}" height="${H}" aria-label="Siege field"></canvas><div class="sg-panel" hidden></div></div>
+    root.innerHTML = `<div class="sg-wrap"><div class="sg-body"><canvas width="${W}" height="${H}" aria-label="Siege field"></canvas><div class="sg-hint" aria-live="polite"></div>
+      <div class="sg-hud" hidden><div class="sg-pow" aria-hidden="true"><i></i><b hidden></b></div>
+        <div class="sg-ang"><button type="button" data-d="1" aria-label="Aim higher">▲</button><output>35°</output><button type="button" data-d="-1" aria-label="Aim lower">▼</button></div>
+        <div class="sg-skills"></div><button type="button" class="sg-shoot">FIRE</button></div>
+      <div class="sg-panel" hidden></div></div>
+      <div class="sg-top"><button type="button" class="sg-x" aria-label="Back">◀</button><b class="sg-title">Siege</b><span class="sg-act"></span><span class="sg-coins"></span><button type="button" class="sg-snd"></button></div>
       <div class="sg-bar"></div></div>`;
     document.body.appendChild(root);
     cv = root.querySelector("canvas"); g = cv.getContext("2d");
-    root.querySelector(".sg-x").addEventListener("click", close);
-    root.querySelectorAll(".sg-tabs button").forEach((b) => b.addEventListener("click", () => show(b.dataset.v)));
+    $q(".sg-x").addEventListener("click", back);
+    const snd = $q(".sg-snd"), sndShow = () => { snd.textContent = SND.on ? "🔊" : "🔇"; snd.setAttribute("aria-label", SND.on ? "Sound on" : "Sound off"); };
+    snd.addEventListener("click", () => { SND.toggle(); sndShow(); if (SND.on && R && !R.done) SND.music(true); }); sndShow();
     cv.addEventListener("pointerdown", (e) => onPointer("down", e));
     cv.addEventListener("pointermove", (e) => onPointer("move", e));
-    window.addEventListener("pointerup", (e) => onPointer("up", e));
+    addEventListener("pointerup", (e) => onPointer("up", e)); addEventListener("pointercancel", (e) => onPointer("up", e));
+    cv.addEventListener("wheel", (e) => { if (R) { e.preventDefault(); R.zoom = zoomClamp(R.zoom * (e.deltaY > 0 ? 0.9 : 1.1)); } }, { passive: false });
+    const shoot = $q(".sg-shoot");
+    shoot.addEventListener("pointerdown", (e) => { e.preventDefault(); try { shoot.setPointerCapture(e.pointerId); } catch (x) {} chargeStart(); });
+    ["pointerup", "pointercancel"].forEach((t) => shoot.addEventListener(t, chargeEnd));
+    root.querySelectorAll(".sg-ang button").forEach((b) => { let rep = 0; const stop = () => { clearTimeout(rep); clearInterval(rep); };
+      b.addEventListener("pointerdown", (e) => { e.preventDefault(); stop(); nudge(+b.dataset.d); rep = setTimeout(() => { rep = setInterval(() => nudge(+b.dataset.d), 50); }, 300); });
+      ["pointerup", "pointercancel", "pointerleave"].forEach((t) => b.addEventListener(t, stop)); });
+    addEventListener("keydown", (e) => { if (root.hidden || view !== "fight" || !R || R.rec) return;
+      if (e.code === "Space") { e.preventDefault(); if (!e.repeat) chargeStart(); } else if (e.key === "ArrowUp") { e.preventDefault(); nudge(1); } else if (e.key === "ArrowDown") { e.preventDefault(); nudge(-1); } });
+    addEventListener("keyup", (e) => { if (e.code === "Space" && R) chargeEnd(); });
     addEventListener("resize", fit);
   }
-  // Landscape: when the phone is upright, turn the whole game a quarter turn
+  // Landscape: when the phone is upright, turn the whole game a quarter turn. The canvas is always 900 tall and as wide as the screen's shape.
   function fit() {
     if (!root || root.hidden) return;
-    const wrap = $q(".sg-wrap"), up = innerHeight > innerWidth;
+    const wrap = $q(".sg-wrap"), up = innerHeight > innerWidth, w = up ? innerHeight : innerWidth, h = up ? innerWidth : innerHeight;
     wrap.classList.toggle("turned", up);
-    wrap.style.width = (up ? innerHeight : innerWidth) + "px"; wrap.style.height = (up ? innerWidth : innerHeight) + "px";
+    wrap.style.width = w + "px"; wrap.style.height = h + "px";
+    const vw = Math.round(Math.max(1100, Math.min(2200, H * w / h)));
+    if (vw !== VW) { VW = cv.width = vw; if (view !== "build" && view !== "fight") menuScene(); }
   }
   function toWorld(e) {
     const r = cv.getBoundingClientRect(), turned = $q(".sg-wrap").classList.contains("turned");
-    return turned ? [(e.clientY - r.top) * (W / r.height), (r.right - e.clientX) * (H / r.width)] : [(e.clientX - r.left) * (W / r.width), (e.clientY - r.top) * (H / r.height)];
+    return turned ? [(e.clientY - r.top) * (VW / r.height), (r.right - e.clientX) * (H / r.width)] : [(e.clientX - r.left) * (VW / r.width), (e.clientY - r.top) * (H / r.height)];
   }
   async function open() {
     if (!root) build();
-    root.hidden = false; document.body.classList.add("fishing"); fit();
-    await load(); show(view);
+    root.hidden = false; document.body.classList.add("fishing"); SND.wake(); fit();
+    await load(); show(view === "fight" ? "home" : view);
   }
   function close() { stopAll(); root.hidden = true; document.body.classList.remove("fishing"); }
   async function load() {
@@ -83,16 +102,152 @@
     catch (e) { toast(e.message); }
   }
   const coins = () => { $q(".sg-coins").textContent = `🪙 ${Number(S.me.coins || 0).toLocaleString()}`; };
+  const TITLES = { home: "Siege", build: "My house", raid: "Raid", shop: "Shop", log: "Who raided me" };
   function show(v) {
     stopAll();
-    view = v;
-    root.querySelectorAll(".sg-tabs button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.v === v)));
-    const panel = $q(".sg-panel"); panel.hidden = v === "build"; panel.replaceChildren(); $q(".sg-bar").replaceChildren();
-    cv.hidden = v !== "build";
+    view = v; root.dataset.v = v;
+    $q(".sg-title").textContent = TITLES[v] || "Siege";
+    const panel = $q(".sg-panel"); panel.className = "sg-panel"; panel.hidden = v === "build"; panel.replaceChildren(); panel.scrollTop = 0;
+    $q(".sg-bar").replaceChildren(); $q(".sg-act").replaceChildren(); $q(".sg-hud").hidden = true; hint("");
     if (!data) return;
-    if (v === "build") startBuild(); else if (v === "raid") raidList(); else if (v === "shop") shop(); else raidLog();
+    if (v === "build") return startBuild();
+    menuScene();
+    ({ home, raid: raidList, shop, log: raidLog })[v]();
   }
+  let backArm = 0;
+  function back() {
+    SND.play("click");
+    if (view === "fight") {
+      if (R && !R.done && !R.rec && R.shots.length && Date.now() - backArm > 3000) { backArm = Date.now(); return toast("Tap ◀ again to leave. This raid won't count and you keep your ammo."); }
+      return show(R && R.rec ? "log" : "raid");
+    }
+    if (view === "home") close(); else show("home");
+  }
+  // behind the menus: your own house standing on the field
+  async function menuScene() {
+    if (!data) return;
+    await monImg(S.me);
+    if (!root || root.hidden || view === "build" || view === "fight") return;
+    const z = Math.max(1.35, VW / W), x0 = W - cfg.plot.w - 90; // zoomed in on your house, right side
+    g.setTransform(z, 0, 0, z, VW - W * z, H - H * z); sky();
+    data.house.pieces.forEach((pc) => shadowOf(x0 + pc.x, GROUND - pc.y + dims(pc).h / 2, dims(pc).w));
+    data.house.pieces.forEach((pc) => pieceArt(pc, x0 + pc.x, GROUND - pc.y, pc.a || 0));
+    monArt(S.me, x0 + data.house.mon.x, GROUND - data.house.mon.y);
+    g.setTransform(1, 0, 0, 1, 0, 0);
+  }
+  function home() {
+    const panel = $q(".sg-panel"), left = data.targets.filter((p) => p.house && !p.raidedByMe && p.raidsToday < cfg.raidsPerDay).length;
+    const rub = data.house.pieces.filter(isRubble).length, pcs = data.house.pieces.filter((pc) => !isRubble(pc) && !isWeapon(pc)).length;
+    const logo = mk("div", "sg-logo"); logo.append(mk("b", "", "SIEGE"), mk("small", "", "Build it. Aim it. Smash it."));
+    const menu = mk("div", "sg-menu");
+    [["raid", "⚔️", "Raid", left ? `${left} ${left === 1 ? "house" : "houses"} to hit today` : "Nobody left to hit today", "red"],
+      ["build", "🏠", "My house", rub ? `${rub} chunks of rubble to clear` : `${pcs} pieces`, "green"],
+      ["shop", "🛒", "Shop", "Weapons and ammo", "gold"],
+      ["log", "📜", "Who raided me", data.raids.length ? `${data.raids.length} ${data.raids.length === 1 ? "raid" : "raids"}` : "Nobody yet", "blue"]]
+      .forEach(([v, ic, name, sub, col]) => { const b = mk("button", "sg-btn " + col); b.type = "button"; b.append(mk("i", "", ic), mk("b", "", name), mk("small", "", sub));
+        b.addEventListener("click", () => { SND.play("click"); show(v); }); menu.appendChild(b); });
+    panel.append(logo, menu);
+  }
+  // the floating tip under the top bar
+  function hint(msg, flash = false) { const el = $q(".sg-hint"); el.textContent = msg; el.classList.remove("flash"); if (flash) { void el.offsetWidth; el.classList.add("flash"); } }
+  // a square slot button with a picture, like a game's item bar
+  function slot({ pic, text, label, badge, on, pressed, off }) {
+    const b = mk("button", "sg-slot"); b.type = "button";
+    b.appendChild(pic || mk("i", "", text)); b.appendChild(mk("small", "", label)); if (badge) b.appendChild(mk("em", "", badge));
+    b.setAttribute("aria-pressed", String(!!pressed)); b.setAttribute("aria-label", label + (badge ? ` ${badge}` : "")); b.disabled = !!off;
+    b.addEventListener("click", () => { SND.play("click"); on(); }); return b;
+  }
+  const IW = 112, IH = 76;
+  function icon(draw) { const c = mk("canvas"); c.width = IW; c.height = IH; draw(c.getContext("2d")); return c; }
+  const picSprite = (m, s) => icon((x) => { const sp = sprite(m, s), k = Math.min((IW - 8) / sp.width, (IH - 8) / sp.height); x.drawImage(sp, (IW - sp.width * k) / 2, (IH - sp.height * k) / 2, sp.width * k, sp.height * k); });
+  const picAmmo = (a) => icon((x) => { const old = g; g = x; if (a === "zap") bolt(IW / 2, IH / 2, 1.5); else ammoArt(a, IW / 2, IH / 2 + 4, 24, 0); g = old; });
+  function bolt(x, y, k) { g.save(); g.translate(x, y); g.scale(k, k); g.fillStyle = "#ffd34d"; g.strokeStyle = "#1d2b25"; g.lineWidth = 2.5; g.lineJoin = "round"; g.beginPath();
+    [[4, -22], [-10, 3], [0, 3], [-6, 22], [11, -5], [1, -5], [8, -22]].forEach(([px, py], i) => (i ? g.lineTo(px, py) : g.moveTo(px, py))); g.closePath(); g.fill(); g.stroke(); g.restore(); }
   function stopAll() { stopRaid(); stopBuild(); cancelAnimationFrame(raf); }
+
+  /* ---------- v95: sound, made on the spot with Web Audio (no sound files) ---------- */
+  const SND = (() => {
+    let ac = null, out = null, noiseBuf = null, mus = null, chg = null; const last = {};
+    const me = { on: localStorage.getItem("siege.sound") !== "off" };
+    function ctx() {
+      if (!ac) { try { ac = new (window.AudioContext || window.webkitAudioContext)(); out = ac.createGain(); out.gain.value = 0.7; out.connect(ac.destination);
+        noiseBuf = ac.createBuffer(1, ac.sampleRate, ac.sampleRate); const d = noiseBuf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1; } catch (e) { ac = null; return null; } }
+      if (ac.state === "suspended") ac.resume();
+      return ac;
+    }
+    // one note sliding from f0 to f1, with a quick attack and a fall-off
+    function tone(f0, f1, dur, type = "sine", vol = 0.3, at = 0, dest = out) {
+      const t = ac.currentTime + Math.max(0, at), o = ac.createOscillator(), v = ac.createGain();
+      o.type = type; o.frequency.setValueAtTime(f0, t); if (f1 !== f0) o.frequency.exponentialRampToValueAtTime(Math.max(20, f1), t + dur);
+      v.gain.setValueAtTime(0.0001, t); v.gain.exponentialRampToValueAtTime(vol, t + 0.008); v.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      o.connect(v).connect(dest); o.start(t); o.stop(t + dur + 0.02);
+    }
+    // a burst of filtered noise: bangs, cracks, shatters, whooshes
+    function noise(dur, vol, type, f0, f1 = f0, at = 0, q = 1, dest = out) {
+      const t = ac.currentTime + Math.max(0, at), s = ac.createBufferSource(), f = ac.createBiquadFilter(), v = ac.createGain();
+      s.buffer = noiseBuf; s.loop = true; f.type = type; f.Q.value = q; f.frequency.setValueAtTime(f0, t); if (f1 !== f0) f.frequency.exponentialRampToValueAtTime(f1, t + dur);
+      v.gain.setValueAtTime(0.0001, t); v.gain.exponentialRampToValueAtTime(vol, t + 0.01); v.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      s.connect(f).connect(v).connect(dest); s.start(t, Math.random() * 0.5); s.stop(t + dur + 0.02);
+    }
+    const FX = {
+      click: () => tone(900, 700, 0.05, "square", 0.05),
+      tick: () => tone(1400, 1400, 0.025, "square", 0.03),
+      "fire-sling": () => { tone(320, 120, 0.18, "triangle", 0.3); noise(0.12, 0.2, "bandpass", 1200, 400, 0, 2); },
+      "fire-cannon": () => { noise(0.5, 0.9, "lowpass", 1500, 120); tone(110, 40, 0.4, "sine", 0.8); },
+      "fire-mortar": () => { noise(0.35, 0.6, "lowpass", 900, 150); tone(160, 60, 0.3, "sine", 0.6); },
+      "fire-ballista": () => { tone(200, 90, 0.12, "sawtooth", 0.25); noise(0.25, 0.3, "bandpass", 600, 3000, 0, 3); },
+      "fire-rocket": () => { noise(0.9, 0.5, "bandpass", 300, 2500, 0, 1.5); tone(90, 300, 0.6, "sawtooth", 0.12); },
+      boom: () => { noise(1.2, 1, "lowpass", 2200, 60); tone(80, 28, 0.8, "sine", 0.9); noise(0.15, 0.6, "highpass", 3000); },
+      "hit-wood": () => { noise(0.08, 0.35, "bandpass", 700, 500, 0, 4); tone(220, 160, 0.08, "triangle", 0.25); },
+      "hit-stone": () => { noise(0.12, 0.45, "lowpass", 500, 150); tone(110, 70, 0.12, "sine", 0.4); },
+      "hit-glass": () => { tone(2600, 2400, 0.12, "sine", 0.12); tone(3700, 3500, 0.1, "sine", 0.08, 0.02); },
+      "hit-weapon": () => { tone(520, 480, 0.25, "square", 0.08); noise(0.08, 0.3, "bandpass", 2000, 1500, 0, 6); },
+      "break-wood": () => { noise(0.3, 0.7, "bandpass", 900, 300, 0, 1.5); tone(140, 70, 0.2, "triangle", 0.35); noise(0.05, 0.5, "highpass", 2500, 2500, 0.05); },
+      "break-stone": () => { noise(0.5, 0.8, "lowpass", 900, 80); tone(70, 35, 0.4, "sine", 0.6); },
+      "break-glass": () => { noise(0.45, 0.5, "highpass", 4000, 2500); [2900, 3600, 4400, 3100, 5200].forEach((f, i) => tone(f, f * 0.97, 0.18, "sine", 0.09, i * 0.035)); },
+      "break-weapon": () => { noise(0.4, 0.6, "bandpass", 1500, 400, 0, 2); tone(300, 90, 0.35, "square", 0.12); },
+      fire: () => noise(0.8, 0.5, "bandpass", 400, 1600),
+      zap: () => { noise(0.6, 0.8, "highpass", 6000, 800); tone(1500, 60, 0.5, "sawtooth", 0.3); noise(0.9, 0.7, "lowpass", 1200, 60, 0.08); },
+      wind: () => noise(2.6, 0.45, "bandpass", 300, 900, 0, 0.8),
+      magnet: () => { tone(110, 90, 2, "sawtooth", 0.08); tone(55, 60, 2, "sine", 0.25); },
+      pop: () => { tone(500, 900, 0.08, "square", 0.12); noise(0.1, 0.3, "highpass", 2000); },
+      ouch: () => { tone(700, 300, 0.22, "square", 0.15); tone(500, 250, 0.25, "square", 0.12, 0.12); },
+      win: () => [523, 659, 784, 1047].forEach((f, i) => tone(f, f, 0.25, "square", 0.12, i * 0.11)),
+    };
+    me.play = (name) => { if (!me.on || !FX[name] || !ctx()) return; const now = performance.now(); if (now - (last[name] || 0) < 60) return; last[name] = now; try { FX[name](); } catch (e) {} };
+    me.wake = () => { if (me.on) ctx(); };
+    // the charging hum: a note that climbs with the power
+    me.charge = (on) => {
+      if (chg) { try { chg.stop(); } catch (e) {} chg = null; }
+      if (!on || !me.on || !ctx()) return;
+      const o = ac.createOscillator(), v = ac.createGain(); o.type = "square"; o.frequency.value = 200; v.gain.value = 0.04; o.connect(v).connect(out); o.start(); chg = o;
+    };
+    me.chargeTo = (p) => { if (chg) chg.frequency.setTargetAtTime(200 + p * 700, ac.currentTime, 0.02); };
+    // the battle tune: four bars in A minor (Am F C G) of bass, drums and a little arpeggio, looped
+    const CH = [[45, [69, 72, 76]], [41, [65, 69, 72]], [48, [64, 67, 72]], [43, [62, 67, 71]]], hz = (n) => 440 * Math.pow(2, (n - 69) / 12);
+    const ARP = [0, -1, 1, -1, 2, -1, 1, 2, 0, -1, 1, -1, 2, 1, 0, -1], BASS = [1, 0, 0, 1, 0, 0, 1, 0, 1, 0, 0, 1, 0, 1, 0, 0];
+    me.music = (on) => {
+      if (mus) { clearInterval(mus.timer); mus.bus.gain.setTargetAtTime(0, ac.currentTime, 0.1); mus = null; }
+      if (!on || !me.on || !ctx()) return;
+      const bus = ac.createGain(); bus.gain.value = 0.2; bus.connect(out);
+      const st = 0.125; let n = 0, next = ac.currentTime + 0.1;
+      const timer = setInterval(() => {
+        if (next < ac.currentTime) next = ac.currentTime + 0.05; // after a pause, don't rush to catch up
+        while (next < ac.currentTime + 0.25) {
+          const step = n % 16, [root, arp] = CH[Math.floor(n / 16) % 4], at = next - ac.currentTime;
+          if (BASS[step]) tone(hz(root), hz(root), st * 1.6, "triangle", 0.5, at, bus);
+          if (ARP[step] >= 0) tone(hz(arp[ARP[step]]), hz(arp[ARP[step]]), st * 0.9, "square", 0.06, at, bus);
+          if (step % 8 === 0) tone(150, 40, 0.18, "sine", 0.7, at, bus);
+          if (step % 8 === 4) noise(0.12, 0.22, "highpass", 1800, 1800, at, 1, bus);
+          if (step % 2 === 1) noise(0.03, 0.07, "highpass", 7000, 7000, at, 1, bus);
+          next += st; n++;
+        }
+      }, 60);
+      mus = { timer, bus };
+    };
+    me.toggle = () => { me.on = !me.on; localStorage.setItem("siege.sound", me.on ? "on" : "off"); if (!me.on) { me.music(false); me.charge(false); } else ctx(); };
+    return me;
+  })();
 
   /* ---------- pieces: one physics body and one drawing for each kind ---------- */
   const triVerts = (sh) => [{ x: -sh.w / 2, y: sh.h / 3 }, { x: sh.w / 2, y: sh.h / 3 }, { x: 0, y: -2 * sh.h / 3 }]; // around the centroid
@@ -161,9 +316,9 @@
     } else if (s === "magnet") {
       line(iron, () => c.rect(-w / 2 + 8, h / 2 - 10, w - 16, 10)); line(woodD, () => c.rect(-5, 6, 10, h / 2 - 16));
       c.save(); c.translate(0, -8);
-      c.strokeStyle = O; c.lineWidth = 26; c.lineCap = "butt"; c.beginPath(); c.arc(0, 0, 22, Math.PI * 0.15, Math.PI * 1.85, true); c.stroke();
+      c.strokeStyle = O; c.lineWidth = 26; c.lineCap = "butt"; c.lineJoin = "round"; c.beginPath(); c.moveTo(14, -22); c.arc(0, 0, 22, -Math.PI / 2, Math.PI / 2, true); c.lineTo(14, 22); c.stroke(); // a U opening toward the enemy
       c.strokeStyle = "#d62828"; c.lineWidth = 20; c.stroke();
-      line("#dfe5ea", () => c.rect(14, -32, 18, 14)); line("#dfe5ea", () => c.rect(14, 18, 18, 14)); c.restore();
+      line("#dfe5ea", () => c.rect(12, -34, 18, 24)); line("#dfe5ea", () => c.rect(12, 10, 18, 24)); c.restore();
     }
   }
   function sprite(m, s) {
@@ -284,14 +439,15 @@
     c.strokeStyle = "#2f4d24"; c.lineWidth = 3; c.beginPath(); c.moveTo(0, GROUND); c.lineTo(W, GROUND); c.stroke();
     return (BG = can);
   }
-  function sky() { g.fillStyle = "#7cc4f5"; g.fillRect(-W, -H, W * 3, H * 3); g.drawImage(backdrop(), 0, 0); }
+  function sky() { g.fillStyle = "#7cc4f5"; g.fillRect(-W, -H * 2, W * 3, H * 4); g.fillStyle = "#6b4f33"; g.fillRect(-W, GROUND, W * 3, H * 2);
+    const bg = backdrop(); g.drawImage(bg, 0, 0); g.save(); g.scale(-1, 1); g.drawImage(bg, 0, 0); g.drawImage(bg, -2 * W, 0); g.restore(); } // mirrored copies fill wide screens past the field's edges
   const ground = () => M.Bodies.rectangle(W / 2, GROUND + 60, W * 4, 120, { isStatic: true, friction: 0.9, label: "ground" });
   // a loop of fixed physics steps, caught up in real time even when frames come slowly
-  function runLoop(isLive, step, draw) {
+  function runLoop(isLive, step, draw, speed = () => 1) { // speed < 1: slow motion (only how fast steps come, never what they do)
     let last = performance.now(), acc = 0;
     const loop = (now) => {
       if (!isLive()) return;
-      acc += Math.min(250, now - last); last = now;
+      acc += Math.min(250, now - last) * speed(); last = now;
       for (let i = 0; acc >= STEP && i < 15; i++) { step(); acc -= STEP; }
       draw(now);
       raf = requestAnimationFrame(loop);
@@ -301,8 +457,8 @@
 
   /* ---------- build mode: a sandbox with gravity ---------- */
   let B = null, tool = { m: "wood", s: "b", a: 0 };
-  const BZ = 1.3, BCX = W / 2, BCY = GROUND - 290; // the build view is zoomed in on the plot
-  const toBuild = ([x, y]) => [(x - W / 2) / BZ + BCX, (y - H / 2) / BZ + BCY];
+  const BZ = 1.1, BCX = W / 2, BCY = GROUND - 180; // the build view is zoomed in on the plot, ground low enough to clear the item bar
+  const toBuild = ([x, y]) => [(x - VW / 2) / BZ + BCX, (y - H / 2) / BZ + BCY];
   function startBuild() {
     const h = data.house, x0 = (W - cfg.plot.w) / 2;
     const engine = M.Engine.create({ enableSleeping: true });
@@ -324,17 +480,17 @@
   }
   function buildBar() {
     const bar = $q(".sg-bar"); bar.replaceChildren();
-    const group = (items, cls) => { const d = mk("div", "sg-group " + cls); items.forEach(([label, sub, on, pressed, off]) => { const b = mk("button", "", label); b.type = "button"; if (sub) b.appendChild(mk("small", "", sub)); b.setAttribute("aria-pressed", String(!!pressed)); b.disabled = !!off; b.addEventListener("click", () => { on(); buildBar(); }); d.appendChild(b); }); return d; };
     const placed = new Set(B.bodies.filter((b) => isWeapon(b.plugin.pc)).map((b) => b.plugin.pc.s));
-    const guns = Object.keys(cfg.weapons).filter((w) => data.inv[w]);
+    const grp = (cls, items) => { const d = mk("div", "sg-group " + cls); items.forEach((it) => d.appendChild(slot({ ...it, on: () => { it.on(); buildBar(); } }))); return d; };
     bar.append(
-      group(["wood", "stone", "glass"].map((m) => [MAT[m].name, `${cfg.mats[m]} 🪙`, () => { tool.m = m; tool.w = null; }, !tool.w && tool.m === m]), "mats"),
-      group(Object.keys(SHAPE_NAME).map((s) => [SHAPE_NAME[s], `×${cfg.shapes[s].u}`, () => { tool.s = s; tool.w = null; }, !tool.w && tool.s === s]), "shapes"),
-      group(guns.map((w) => [WEAPON[w].name, placed.has(w) ? "placed" : "place it", () => { tool.w = w; }, tool.w === w, placed.has(w)]), "guns"),
-      group([["⟲", "turn", () => turnSel(-1), false, !B.sel], ["⟳", "turn", () => turnSel(1), false, !B.sel], ["🗑", "remove", delSel, false, !B.sel || B.sel === B.mon]], "tools"),
+      grp("mats", ["wood", "stone", "glass"].map((m) => ({ pic: picSprite(m, "b"), label: MAT[m].name, badge: `${cfg.mats[m]}🪙`, on: () => { tool.m = m; tool.w = null; }, pressed: !tool.w && tool.m === m }))),
+      grp("shapes", Object.keys(SHAPE_NAME).map((s) => ({ pic: picSprite(tool.m, s), label: SHAPE_NAME[s], badge: `×${cfg.shapes[s].u}`, on: () => { tool.s = s; tool.w = null; }, pressed: !tool.w && tool.s === s }))),
+      grp("guns", Object.keys(cfg.weapons).filter((w) => data.inv[w]).map((w) => ({ pic: picSprite("weapon", w), label: WEAPON[w].name.split(" ")[0], badge: placed.has(w) ? "✓" : "", on: () => { tool.w = w; }, pressed: tool.w === w, off: placed.has(w) }))),
+      grp("tools", [["⟲", "Turn", () => turnSel(-1)], ["⟳", "Turn", () => turnSel(1)], ["🗑", "Remove", delSel, B.sel === B.mon]].map(([text, label, on, no]) => ({ text, label, on, off: !B.sel || no }))),
     );
-    const c = planCost(), save = mk("button", "sg-go", c ? `Save · ${c} 🪙` : "Save"); save.type = "button"; save.addEventListener("click", () => saveHouse(save));
-    bar.appendChild(save);
+    const c = planCost(), save = mk("button", "sg-go", c ? `Save · ${c} 🪙` : "Save"); save.type = "button"; save.addEventListener("click", () => { SND.play("click"); saveHouse(save); });
+    $q(".sg-act").replaceChildren(save);
+    $q(".sg-title").textContent = `My house · ${blocksIn().length}/${cfg.maxBlocks}`;
   }
   function turnSel(dir) { const b = B.sel; if (!b) return; M.Sleeping.set(b, false); M.Body.setAngle(b, b.angle + dir * Math.PI / 12); M.Body.setAngularVelocity(b, 0); }
   function delSel() { const b = B.sel; if (!b || b === B.mon) return; M.Composite.remove(B.engine.world, b); B.bodies.splice(B.bodies.indexOf(b), 1); B.sel = null; }
@@ -366,7 +522,7 @@
   }
   function drawBuild() {
     if (view !== "build" || !B) return;
-    g.setTransform(1, 0, 0, 1, 0, 0); g.save(); g.translate(W / 2, H / 2); g.scale(BZ, BZ); g.translate(-BCX, -BCY);
+    g.setTransform(1, 0, 0, 1, 0, 0); g.save(); g.translate(VW / 2, H / 2); g.scale(BZ, BZ); g.translate(-BCX, -BCY);
     sky();
     const x0 = B.x0, x1 = B.x0 + cfg.plot.w, top = GROUND - cfg.plot.h;
     g.save(); g.strokeStyle = "rgba(29,43,37,.35)"; g.lineWidth = 3; g.setLineDash([10, 10]);
@@ -376,11 +532,9 @@
     B.bodies.forEach((b) => pieceArt(b.plugin.pc, b.position.x, b.position.y, b.angle, 1, outOfPlot(b) ? "out" : B.sel === b ? "sel" : ""));
     monArt(S.me, B.mon.position.x, B.mon.position.y, false, B.sel === B.mon ? "sel" : "");
     g.restore();
-    g.font = "700 26px 'Barlow Semi Condensed',sans-serif"; g.fillStyle = "#1d2b25"; g.textAlign = "left";
-    g.fillText(`${blocksIn().length}/${cfg.maxBlocks} pieces · tap to drop a piece · drag to move · tap a piece to turn or remove it`, 40, 52);
-    let y = 88; const rub = B.bodies.filter((b) => isRubble(b.plugin.pc)).length;
-    if (rub) { g.fillStyle = "#8a4a1f"; g.fillText(`${rub} chunks of rubble from a raid: tap one to throw it away (free).`, 40, y); y += 36; }
-    if (B.bodies.some(outOfPlot)) { g.fillStyle = "#c62828"; g.fillText("Red pieces are off your plot: they won't be saved.", 40, y); }
+    const rub = B.bodies.filter((b) => isRubble(b.plugin.pc)).length;
+    const msg = B.bodies.some(outOfPlot) ? "Red pieces are off your plot: they won't be saved." : rub ? `${rub} chunks of rubble from a raid: tap one to throw it away (free)` : "Tap to drop a piece · drag to move it · tap a piece to turn or remove it";
+    if (B.msg !== msg) { B.msg = msg; hint(msg); }
   }
   async function saveHouse(btn) {
     if (outOfPlot(B.mon)) return toast("Put your monster back on your plot first.");
@@ -398,34 +552,35 @@
   /* ---------- raid mode ---------- */
   let R = null; // the running raid
   function raidList() {
-    const panel = $q(".sg-panel"); panel.appendChild(mk("h3", "", "Raid a cave-mate"));
-    panel.appendChild(mk("p", "sg-note", `Fire from the weapons in your own house, as long as your ammo lasts. Every piece you knock down loots ${cfg.lootPerCoin}× its price from them, a hit on their monster ${cfg.lootHit} more, never more than ${cfg.lootPct}% of their coins. Once a day each. Their house stays as you leave it.`));
+    const panel = $q(".sg-panel");
+    panel.append(mk("h3", "", "Pick a house to raid"), mk("p", "sg-note", `Every piece you knock down loots ${cfg.lootPerCoin}× its price, a hit on their monster ${cfg.lootHit} more, up to ${cfg.lootPct}% of their coins. Once a day each; their house stays as you leave it.`));
     if (!data.targets.length) panel.appendChild(mk("p", "sg-note", "Nobody else in your cave yet."));
     const ul = mk("ul", "sg-list");
     data.targets.forEach((p) => {
-      const li = mk("li"), b = mk("button", "sg-go", p.raidedByMe ? "Raided today" : "Raid");
-      li.append(mk("b", "", p.name), mk("span", "", p.house ? `${p.pieces} pieces · raided ${p.raidsToday}/${cfg.raidsPerDay} today` : "No house yet"));
+      const li = mk("li"), b = mk("button", "sg-btn small red", p.raidedByMe ? "Done today" : "Raid!");
+      li.append(face(p), mk("b", "", p.name), mk("span", "", p.house ? `${p.pieces} pieces · ${p.raidsToday}/${cfg.raidsPerDay} raids today` : "No house yet"));
       b.type = "button"; b.disabled = !p.house || p.raidedByMe || p.raidsToday >= cfg.raidsPerDay;
-      b.addEventListener("click", () => startRaid(p)); li.appendChild(b); ul.appendChild(li);
+      b.addEventListener("click", () => { SND.play("click"); startRaid(p); }); li.appendChild(b); ul.appendChild(li);
     });
     panel.appendChild(ul);
   }
+  // a monster's face for a list row
+  function face(p) { const im = mk("img", "sg-face"); im.alt = ""; if (p && p.monster != null) monImg(p).then((m) => { if (m) im.src = m.src; }); return im; }
   async function startRaid(p) {
     if (!Object.keys(cfg.ammo).some((a) => data.inv[a] > 0) && !Object.keys(WEAPON).some((w) => WEAPON[w].once && data.inv[w])) { toast("No ammo. Buy some in the shop."); return show("shop"); }
     let t; try { t = await api(`siege/house?pid=${encodeURIComponent(p.id)}`); } catch (e) { return toast(e.message); }
     if (!t.house) return toast(`${p.name} hasn't built a house yet.`);
     await scene({ target: t.house, from: data.house, owner: t.owner, raider: S.me });
     Object.assign(R, { p, ammo: Object.keys(cfg.ammo).find((a) => data.inv[a] > 0) || null, left: { ...data.inv } });
-    raidBar();
+    fightHud(); raidBar();
   }
   // v91: play a raid on my house again, shot for shot, on the houses as they stood
   async function playReplay(id) {
     let r; try { r = (await api(`siege/replay?id=${encodeURIComponent(id)}`)).raid; } catch (e) { return toast(e.message); }
     await scene({ target: r.scene.to, from: r.scene.from, owner: S.me, raider: { name: r.name, monster: r.monster ?? 0, color: r.color } });
     Object.assign(R, { rec: r, replay: r.shots.slice().sort((a, b) => a.s - b.s), splits: r.shots.filter((x) => x.k != null).map((x) => x.k).sort((a, b) => a - b) });
-    $q(".sg-bar").replaceChildren(mk("span", "sg-info", `Replay: ${r.name}'s raid on your house`), backBtn("log"));
+    fightHud(); hint(`Replay: ${r.name}'s raid on your house`);
   }
-  const backBtn = (to) => { const b = mk("button", "sg-go", "Back"); b.type = "button"; b.addEventListener("click", () => show(to)); return b; };
   // the raider's weapons: where each one fires from (its muzzle), at its place in the raider's house
   const MUZZLE = { sling: [0, -0.5], cannon: [0.48, -0.3], mortar: [0.35, -0.55], ballista: [0.45, -0.2], rocket: [0.48, -0.32], fan: [0, -0.1], magnet: [0.3, -0.1] };
   function gunsOf(from, AX) {
@@ -443,7 +598,7 @@
   // the field: the target house (physics) on the right, the raider's house (scenery) on the left
   async function scene({ target, from, owner, raider }) {
     stopAll();
-    $q(".sg-panel").hidden = true; cv.hidden = false;
+    const pn = $q(".sg-panel"); pn.hidden = true; pn.className = "sg-panel";
     await Promise.all([monImg(raider), monImg(owner)]);
     const engine = M.Engine.create({ enableSleeping: true }), world = engine.world;
     const TX = W - cfg.plot.w - 50, AX = 50;
@@ -453,9 +608,13 @@
     M.Composite.add(world, [ground(), ...blocks, mon]);
     const guns = gunsOf(from, AX), firing = Object.keys(guns).filter((w) => WEAPON[w] && !WEAPON[w].once);
     R = { owner, raider, from, engine, world, blocks, mon, TX, AX, guns, weapon: firing.includes("cannon") ? "cannon" : firing[0], used: new Set(),
-      monHit: false, broken: new Set(), shots: [], ball: null, extra: [], aim: null, done: false, debris: [], left: {}, step: 0, wind: 0, pull: 0, bolts: [] };
+      monHit: false, broken: new Set(), shots: [], ball: null, extra: [], done: false, debris: [], left: {}, step: 0, wind: 0, pull: 0, bolts: [],
+      ang: -35 * RAD, zoom: 1.5, cam: null, fx: [], nums: [], trail: [], shake: 0, slowUntil: 0, settle: 0, lastHit: null, lastP: null, charge: null, pointers: new Map() };
+    setAng(R.ang);
+    view = "fight"; root.dataset.v = "fight"; $q(".sg-bar").replaceChildren(); $q(".sg-act").replaceChildren(); hint("");
     M.Events.on(engine, "collisionStart", (ev) => ev.pairs.forEach(({ bodyA, bodyB }) => { hurt(bodyA, bodyB); hurt(bodyB, bodyA); }));
-    runLoop(() => R && R.engine === engine, tick, (now) => { R.debris = R.debris.filter((d) => (d.t -= 1000 / 30) > 0); drawRaid(now); });
+    runLoop(() => R && R.engine === engine, tick, (now) => { R.debris = R.debris.filter((d) => (d.t -= 1000 / 30) > 0); drawRaid(now); }, () => (performance.now() < R.slowUntil ? 0.3 : 1));
+    SND.music(true);
   }
   const launchAt = () => R.guns[R.weapon] || R.guns.sling;
   // one physics step; everything that changes the outcome happens here, counted in steps, so a replay comes out the same
@@ -489,31 +648,45 @@
   }
   // carry out one shot (live or replayed)
   function act(sh) {
-    if (sh.w === "fan") { R.wind = 150; R.used.add("fan"); return; }
-    if (sh.w === "magnet") { R.pull = 120; R.used.add("magnet"); return; }
+    if (sh.w === "fan") { R.wind = 150; R.used.add("fan"); SND.play("wind"); R.shake = Math.max(R.shake, 5); return; }
+    if (sh.w === "magnet") { R.pull = 120; R.used.add("magnet"); SND.play("magnet"); R.shake = Math.max(R.shake, 4); return; }
     if (sh.ammo === "zap") return strike(sh.x);
     R.weapon = sh.w; launch(sh.ammo, sh.a, sh.p);
   }
   function replayEnd() {
     R.done = true;
-    const r = R.rec, again = mk("button", "sg-go", "Watch again"); again.type = "button"; again.addEventListener("click", () => playReplay(r.id));
-    $q(".sg-bar").replaceChildren(mk("span", "sg-info", `${r.name}: ${r.broken} ${r.broken === 1 ? "piece" : "pieces"} down${r.hit ? ", hit your monster" : ""}, took ${r.loot} 🪙.`), again, backBtn("log"));
+    const r = R.rec;
+    resultBoard(`${r.name}'s raid`, [`💥 ${r.broken} ${r.broken === 1 ? "piece" : "pieces"} down`, r.hit ? "🎯 Hit your monster" : null, `🪙 Took ${r.loot}`], [["Watch again", () => playReplay(r.id), "gold"], ["Back", "log", "blue"]]);
   }
   // damage from a hit: how fast they met, times the other body's weight (shots from bigger weapons hit harder)
   function hurt(a, other) {
     if (!R) return;
     const rel = Math.hypot(a.velocity.x - other.velocity.x, a.velocity.y - other.velocity.y);
-    if (a.label === "ball" && other.label !== "ground") a.plugin.touched = true;
-    if (a.label === "ball" && other.label === "ground" && a.plugin.ammo === "fire") a.plugin.touched = true;
-    if (a.label === "mon" && rel > 3 && other.label !== "ground") R.monHit = true;
+    if (a.label === "ball") {
+      if (other.label !== "ground" || a.plugin.ammo === "fire") a.plugin.touched = true;
+      if (!a.plugin.hitAt) { a.plugin.hitAt = 1; if (!R.rec && a === R.ball) R.lastHit = [a.position.x, a.position.y]; } // where your last shot landed (an aiming aid)
+    }
+    if (a.label === "mon" && rel > 3 && other.label !== "ground") hitMon();
     if (a.label !== "block" || rel < 1.8) return;
-    a.plugin.hp -= rel * Math.min(other.isStatic ? a.mass : other.mass, 40) * 2.2 * (other.label === "ball" ? other.plugin.dmg || 1 : 1);
+    const d = rel * Math.min(other.isStatic ? a.mass : other.mass, 40) * 2.2 * (other.label === "ball" ? other.plugin.dmg || 1 : 1);
+    a.plugin.hp -= d;
+    if (other.label === "ball" || d >= 25) dmgNum(a, d);
+    if (d > 10) SND.play("hit-" + a.plugin.pc.m);
     if (a.plugin.hp <= 0) breakBlock(a);
+  }
+  function hitMon() {
+    if (R.monHit) return; R.monHit = true;
+    SND.play("ouch"); R.shake = Math.max(R.shake, 10);
+    const now = performance.now(); R.nums.push({ txt: "MONSTER HIT!", x: R.mon.position.x, y: R.mon.position.y - 60, t0: now, t: now });
   }
   function breakBlock(body) {
     if (!R || R.broken.has(body.plugin.pc.id)) return;
     R.broken.add(body.plugin.pc.id);
-    for (let i = 0; i < 8; i++) R.debris.push({ x: body.position.x, y: body.position.y, vx: (Math.random() - 0.5) * 9, vy: -Math.random() * 8, t: 700, m: body.plugin.pc.m });
+    const m = body.plugin.pc.m, { x, y } = body.position;
+    for (let i = 0; i < 8; i++) R.debris.push({ x, y, vx: (Math.random() - 0.5) * 9, vy: -Math.random() * 8, t: 700, m });
+    puff(x, y, 6, "smoke", m === "stone" ? "160,160,160" : m === "glass" ? "220,240,255" : "200,170,130", 3, 800, 12);
+    if (m === "glass") puff(x, y, 12, "spark", "210,240,255", 8, 450, 5);
+    SND.play("break-" + m); R.shake = Math.max(R.shake, 5);
     M.Composite.remove(R.world, body);
   }
   function boom(b, k = 1) {
@@ -525,9 +698,11 @@
       if (d > rad) return;
       const f = (1 - d / rad) * 0.09 * k * o.mass; M.Sleeping.set(o, false);
       M.Body.applyForce(o, o.position, { x: (dx / (d || 1)) * f, y: (dy / (d || 1)) * f - f * 0.3 });
-      if (o.label === "block") { o.plugin.hp -= (1 - d / rad) * 160 * k; if (o.plugin.hp <= 0) breakBlock(o); } else if (d < rad * 0.7) R.monHit = true;
+      if (o.label === "block") { const dd = (1 - d / rad) * 160 * k; o.plugin.hp -= dd; dmgNum(o, dd); if (o.plugin.hp <= 0) breakBlock(o); } else if (d < rad * 0.7) hitMon();
     });
     R.flash = { x, y, t: performance.now(), r: rad };
+    puff(x, y, 28, "spark", "255,200,80", 13, 550, 8); puff(x, y, 14, "smoke", "80,76,72", 4, 1300, 20);
+    SND.play("boom"); R.shake = Math.max(R.shake, 24 * k); R.slowUntil = performance.now() + 220;
     M.Composite.remove(R.world, b); R.ball = null;
   }
   // a fire pot breaks and sets the wood near it burning (about 4 s, enough to burn away a block)
@@ -535,6 +710,7 @@
     const { x, y } = b.position;
     R.blocks.forEach((o) => { if (o.plugin.pc.m === "wood" && !R.broken.has(o.plugin.pc.id) && Math.hypot(o.position.x - x, o.position.y - y) < 95) o.plugin.burn = 240; });
     R.flash = { x, y, t: performance.now(), r: 80, fire: true };
+    puff(x, y, 18, "spark", "255,150,40", 8, 600, 7); SND.play("fire"); R.shake = Math.max(R.shake, 6);
     M.Composite.remove(R.world, b); R.ball = null;
   }
   // a cluster shot splits into three stones, fanned out
@@ -548,74 +724,178 @@
       if (i === 1) R.ball = s; else R.extra.push(s);
     });
     R.flash = { x: b.position.x, y: b.position.y, t: performance.now(), r: 30 };
+    puff(b.position.x, b.position.y, 10, "spark", "255,230,150", 6, 350, 5); SND.play("pop");
     return true;
   }
   // ZUPPER ZAP: lightning straight down at x; it burns through the first pieces it meets, top down
   function strike(x) {
     const hitList = [...R.blocks.filter((o) => !R.broken.has(o.plugin.pc.id)), R.mon].filter((o) => o.bounds.min.x <= x && o.bounds.max.x >= x).sort((p, q) => p.bounds.min.y - q.bounds.min.y);
     [260, 160, 90].forEach((dmg, i) => { const o = hitList[i]; if (!o) return; M.Sleeping.set(o, false);
-      if (o.label === "mon") R.monHit = true; else { o.plugin.hp -= dmg; M.Body.applyForce(o, o.position, { x: 0, y: o.mass * 0.01 }); if (o.plugin.hp <= 0) breakBlock(o); } });
+      if (o.label === "mon") hitMon(); else { o.plugin.hp -= dmg; dmgNum(o, dmg); M.Body.applyForce(o, o.position, { x: 0, y: o.mass * 0.01 }); if (o.plugin.hp <= 0) breakBlock(o); } });
     const yEnd = hitList[Math.min(2, hitList.length - 1)] ? hitList[Math.min(2, hitList.length - 1)].position.y : GROUND;
-    R.bolts.push({ x, y: yEnd, t: performance.now(), seed: R.step });
+    const now = performance.now(); R.bolts.push({ x, y: yEnd, t: now, seed: R.step });
+    puff(x, yEnd, 20, "spark", "255,250,180", 10, 500, 6); SND.play("zap"); R.shake = Math.max(R.shake, 16); R.slowUntil = now + 180; R.settle = now + 1500;
   }
   function launch(ammo, ang, p) {
     const a = AMMO[ammo], wp = WEAPON[R.weapon] || WEAPON.sling, at = launchAt(), sp = wp.speed * p;
     const ball = M.Bodies.circle(at[0], at[1], a.r, { density: a.density, restitution: 0.25, friction: 0.5, label: "ball" });
     ball.plugin = { ammo, at: R.step, dmg: wp.dmg || 1, lift: wp.lift || 0, liftFor: wp.liftFor || 0, boom: wp.boom || 0 };
     M.Composite.add(R.world, ball); M.Body.setVelocity(ball, { x: Math.cos(ang) * sp, y: Math.sin(ang) * sp });
-    R.ball = ball;
+    R.ball = ball; R.trail = [];
+    // the kick: a muzzle flash, a puff of smoke, a bang and a shake
+    R.muzzle = { x: at[0], y: at[1], a: ang, t: performance.now() };
+    puff(at[0] + Math.cos(ang) * 20, at[1] + Math.sin(ang) * 20, 7, "smoke", "235,235,235", 3, 700, 10);
+    SND.play("fire-" + (WEAPON[R.weapon] ? R.weapon : "sling")); R.shake = Math.max(R.shake, { cannon: 10, mortar: 8, rocket: 6, ballista: 5 }[R.weapon] || 2);
   }
+  // render-only effects (never touch the physics): sparks, smoke, floating damage numbers
+  function puff(x, y, n, kind, col, spd = 6, life = 600, r = 6) {
+    if (!R) return;
+    for (let i = 0; i < n; i++) { const a = Math.random() * Math.PI * 2, s = spd * (0.3 + Math.random() * 0.7);
+      R.fx.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s - (kind === "smoke" ? 1 : 2), life, max: life, col, r: r * (0.6 + Math.random() * 0.8), kind }); }
+  }
+  function dmgNum(o, d) {
+    if (!R || d < 4) return;
+    const now = performance.now(), n = R.nums.find((q) => q.o === o && now - q.t < 260);
+    if (n) { n.v += d; n.t = now; n.t0 = Math.max(n.t0, now - 300); } else R.nums.push({ o, x: o.position.x, y: o.position.y - 24, v: d, t: now, t0: now });
+  }
+  function drawFx(dt, now) {
+    const f = dt / 16.7;
+    R.fx = R.fx.filter((p) => (p.life -= dt) > 0);
+    R.fx.forEach((p) => { const k = p.life / p.max; p.x += p.vx * f; p.y += p.vy * f;
+      if (p.kind === "smoke") { p.vx *= 0.95; p.vy = p.vy * 0.95 - 0.03 * f; g.fillStyle = `rgba(${p.col},${0.5 * k})`; g.beginPath(); g.arc(p.x, p.y, p.r * (2.2 - k), 0, 7); g.fill(); }
+      else { p.vy += 0.35 * f; g.strokeStyle = `rgba(${p.col},${k})`; g.lineWidth = p.r * 0.6; g.lineCap = "round"; g.beginPath(); g.moveTo(p.x, p.y); g.lineTo(p.x - p.vx * 2, p.y - p.vy * 2); g.stroke(); } });
+    R.nums = R.nums.filter((n) => now - n.t0 < 1100);
+    g.textAlign = "center"; g.lineJoin = "round";
+    R.nums.forEach((n) => { const age = (now - n.t0) / 1100, pop = Math.max(1, 1.5 - (now - n.t) / 150), big = !n.txt && n.v >= 100;
+      g.globalAlpha = Math.min(1, 2 - age * 2); g.font = `900 ${Math.round((n.txt ? 40 : big ? 44 : n.v >= 40 ? 34 : 28) * pop)}px 'Barlow Semi Condensed',sans-serif`;
+      const txt = n.txt || `-${Math.round(n.v)}`, y = n.y - age * 80;
+      g.strokeStyle = "#1d2b25"; g.lineWidth = 7; g.strokeText(txt, n.x, y); g.fillStyle = n.txt ? "#ff5a5f" : big ? "#ffd34d" : "#fff"; g.fillText(txt, n.x, y); });
+    g.globalAlpha = 1;
+  }
+  // the bar at the bottom: your weapons, ammo and the once-a-raid gadgets; Finish sits in the top bar
   function raidBar() {
     const bar = $q(".sg-bar"); bar.replaceChildren();
-    const btn = (label, sub, on, pressed, off) => { const b = mk("button", "", label); b.type = "button"; if (sub) b.appendChild(mk("small", "", sub)); b.setAttribute("aria-pressed", String(!!pressed)); b.disabled = !!off; b.addEventListener("click", on); return b; };
-    const guns = mk("div", "sg-group guns"), ammo = mk("div", "sg-group mats"), once = mk("div", "sg-group tools");
-    Object.keys(R.guns).filter((w) => WEAPON[w] && !WEAPON[w].once).forEach((w) => guns.appendChild(btn(WEAPON[w].name, "", () => { R.weapon = w; raidBar(); }, R.weapon === w)));
-    Object.keys(cfg.ammo).forEach((a) => ammo.appendChild(btn(AMMO[a].name, `×${R.left[a] || 0}`, () => { R.ammo = a; raidBar(); }, R.ammo === a, !(R.left[a] > 0))));
-    ["fan", "magnet"].filter((w) => R.guns[w]).forEach((w) => once.appendChild(btn(w === "fan" ? "🌀 Fan" : "🧲 Magnet", R.used.has(w) ? "used" : "once", () => useOnce(w), false, R.used.has(w) || R.ball)));
-    const hint = R.ammo === "zap" ? "tap their house: lightning strikes there" : R.ball && R.ball.plugin.ammo === "cluster" && !R.ball.plugin.split ? "tap anywhere to split it!" : `drag back from the ${(WEAPON[R.weapon] || WEAPON.sling).name.toLowerCase()} and let go`;
-    const info = mk("span", "sg-info", `${R.shots.length} shots · ${hint}`);
-    const fin = mk("button", "sg-go", R.shots.length ? "Finish raid" : "Give up"); fin.type = "button"; fin.addEventListener("click", () => (R.shots.length ? finish() : show("raid")));
-    bar.append(guns, ammo); if (once.childElementCount) bar.appendChild(once); bar.append(info, fin);
+    const guns = mk("div", "sg-group guns"), ammo = mk("div", "sg-group mats"), once = mk("div");
+    Object.keys(R.guns).filter((w) => WEAPON[w] && !WEAPON[w].once).forEach((w) => guns.appendChild(slot({ pic: picSprite("weapon", w), label: WEAPON[w].name.split(" ")[0], on: () => pickWeapon(w), pressed: R.weapon === w })));
+    Object.keys(cfg.ammo).forEach((a) => ammo.appendChild(slot({ pic: picAmmo(a), label: a === "zap" ? "ZAP" : AMMO[a].name.split(" ")[0], badge: `×${R.left[a] || 0}`, on: () => { R.ammo = a; raidBar(); }, pressed: R.ammo === a, off: !(R.left[a] > 0) })));
+    ["fan", "magnet"].filter((w) => R.guns[w]).forEach((w) => once.appendChild(slot({ pic: picSprite("weapon", w), label: w === "fan" ? "Fan" : "Magnet", badge: R.used.has(w) ? "used" : "1×", on: () => useOnce(w), off: R.used.has(w) || !!R.ball })));
+    bar.append(guns, ammo); $q(".sg-skills").replaceChildren(...once.children); // the once-a-raid gadgets sit above FIRE, like skills
+    const fin = mk("button", "sg-go", R.shots.length ? "Finish" : "Give up"); fin.type = "button"; fin.addEventListener("click", () => { SND.play("click"); R.shots.length ? finish() : show("raid"); });
+    $q(".sg-act").replaceChildren(fin);
+    fightHint();
   }
+  function fightHint() {
+    if (!R || R.rec || R.done) return;
+    hint(R.ammo === "zap" ? "Tap their house: lightning strikes there" : R.ball && R.ball.plugin.ammo === "cluster" && !R.ball.plugin.split ? "Tap now to split it!"
+      : !R.ammo ? "Out of ammo. Finish the raid, or buy more in the shop." : "Drag to aim · hold FIRE, let go to shoot");
+  }
+  function pickWeapon(w) { R.weapon = w; setAng(R.ang); raidBar(); }
   function record(shot) { R.shots.push(shot); act(shot); if (shot.ammo) { R.left[shot.ammo]--; if (!(R.left[shot.ammo] > 0)) R.ammo = Object.keys(cfg.ammo).find((x) => R.left[x] > 0) || null; } raidBar(); }
-  function useOnce(w) { if (R.used.has(w) || R.ball || R.shots.length >= cfg.shots) return; record({ w, s: R.step }); }
-  function fire(vx, vy, power) {
-    if (!R.ammo || R.ammo === "zap" || !(R.left[R.ammo] > 0) || R.ball || R.shots.length >= cfg.shots) return;
-    record({ w: R.weapon, ammo: R.ammo, a: +Math.atan2(vy, vx).toFixed(5), p: +power.toFixed(3), s: R.step });
+  function useOnce(w) { if (R.done || R.used.has(w) || R.ball || R.shots.length >= cfg.shots) return; record({ w, s: R.step }); }
+  const canFire = () => R && !R.done && !R.rec && R.ammo && R.ammo !== "zap" && R.left[R.ammo] > 0 && !R.ball && R.shots.length < cfg.shots;
+  const splittable = () => R && !R.rec && R.ball && R.ball.plugin.ammo === "cluster" && !R.ball.plugin.split;
+  function doSplit() { if (split()) { R.shots[R.shots.length - 1].k = R.step; fightHint(); } }
+  // angle: 0 is level, up to straight up (-90°); a little below level is allowed; the mortar only fires steeply
+  function setAng(a) { const wp = WEAPON[R.weapon] || {}; R.ang = wp.steep ? Math.max(-85 * RAD, Math.min(-55 * RAD, a)) : Math.max(-90 * RAD, Math.min(40 * RAD, a)); }
+  function nudge(d) { if (!R || R.rec || R.done) return; setAng(R.ang - d * RAD); SND.play("tick"); }
+  // hold FIRE: the power climbs to full and back down; let go to shoot
+  const chargeP = (now) => { const t = ((now - R.charge.t0) / 1500) % 2; return t < 1 ? t : 2 - t; };
+  function chargeStart() {
+    if (!R || R.rec || R.done) return;
+    if (splittable()) return doSplit();
+    if (R.ammo === "zap") return hint("Tap their house: lightning strikes there", true);
+    if (!canFire()) return;
+    R.charge = { t0: performance.now() }; SND.charge(true); R.hud.shoot.classList.add("on");
   }
+  function chargeEnd() {
+    if (!R || !R.charge) return;
+    const p = chargeP(performance.now()); R.charge = null; SND.charge(false); R.hud.shoot.classList.remove("on");
+    if (p < 0.04 || !canFire()) return;
+    R.lastP = p;
+    record({ w: R.weapon, ammo: R.ammo, a: +R.ang.toFixed(5), p: +p.toFixed(3), s: R.step });
+  }
+  function fightHud() {
+    const hud = $q(".sg-hud"); hud.hidden = false; hud.classList.toggle("watch", !!R.rec);
+    R.hud = { fill: hud.querySelector(".sg-pow i"), last: hud.querySelector(".sg-pow b"), out: hud.querySelector(".sg-ang output"), shoot: hud.querySelector(".sg-shoot"), deg: null, key: null };
+    R.hud.shoot.classList.remove("on");
+  }
+  function hudFrame(now) {
+    const h = R.hud; if (!h || R.rec) return;
+    const p = R.charge ? chargeP(now) : 0;
+    h.fill.style.clipPath = `inset(0 ${(100 - p * 100).toFixed(1)}% 0 0 round 999px)`;
+    if (R.charge) SND.chargeTo(p);
+    const deg = Math.round(-R.ang / RAD); if (h.deg !== deg) { h.deg = deg; h.out.textContent = deg + "°"; }
+    const key = `${R.lastP}|${canFire()}|${splittable()}|${R.ammo}`;
+    if (h.key !== key) { h.key = key;
+      h.last.hidden = R.lastP == null; if (R.lastP != null) h.last.style.left = (R.lastP * 100).toFixed(1) + "%";
+      h.shoot.textContent = splittable() ? "SPLIT!" : R.ammo === "zap" ? "ZAP" : "FIRE"; h.shoot.disabled = !canFire() && !splittable() && R.ammo !== "zap"; fightHint(); }
+  }
+  // the camera: on your weapon while you aim, chasing the shot while it flies, on their house while it falls
+  const zMin = () => Math.max(1, VW / W);
+  const zoomClamp = (z) => Math.max(zMin(), Math.min(2.2, z));
+  function camAim(dt, now) {
+    const z0 = zMin(), b = R.ball; let z, cx, cy;
+    if (b) { z = Math.max(z0, 1.3); cx = b.position.x + b.velocity.x * 10; cy = b.position.y + b.velocity.y * 6; }
+    else if (now < R.settle || R.wind > 0 || R.pull > 0 || R.done || (R.ammo === "zap" && !R.rec)) { z = Math.max(z0, 1.15); cx = R.TX + cfg.plot.w / 2; cy = GROUND - 0.2 * H / z; }
+    else { z = zoomClamp(R.zoom); const at = launchAt(); cx = VW / z / 2; cy = Math.min(GROUND - 0.2 * H / z, at[1] + 0.12 * H / z); } // ground at 70% of the screen, above the item bar
+    const hw = VW / z / 2, hh = H / z / 2;
+    cx = Math.max(hw, Math.min(W - hw, cx)); cy = Math.max(hh - 500, Math.min(H + 140 - hh, cy));
+    if (!R.cam) R.cam = { x: cx, y: cy, z };
+    const k = 1 - Math.exp(-dt / (b ? 110 : 260));
+    R.cam.x += (cx - R.cam.x) * k; R.cam.y += (cy - R.cam.y) * k; R.cam.z += (z - R.cam.z) * k;
+  }
+  const camInv = (pt) => { const c = R.cam; return c ? [(pt[0] - VW / 2) / c.z + c.x, (pt[1] - H / 2) / c.z + c.y] : pt; };
+  // the aim: a protractor at the muzzle, an arrow as long as the power, and a red X where your last shot landed
+  function drawAim(at, a, p, dial) {
+    const [lx, ly] = at;
+    g.save(); g.translate(lx, ly);
+    if (dial) { g.strokeStyle = "rgba(255,255,255,.8)"; g.lineWidth = 3; g.beginPath(); g.arc(0, 0, 78, -Math.PI / 2, 0); g.stroke();
+      for (let d = 0; d <= 90; d += 15) { const t = -d * RAD; g.beginPath(); g.moveTo(Math.cos(t) * 70, Math.sin(t) * 70); g.lineTo(Math.cos(t) * 88, Math.sin(t) * 88); g.stroke(); } }
+    const L = 70 + 100 * p; g.rotate(a);
+    g.strokeStyle = "#1d2b25"; g.lineWidth = 13; g.lineCap = "round"; g.beginPath(); g.moveTo(22, 0); g.lineTo(L, 0); g.stroke();
+    g.strokeStyle = "#ffd34d"; g.lineWidth = 7; g.stroke();
+    g.fillStyle = "#ffd34d"; g.strokeStyle = "#1d2b25"; g.lineWidth = 3; g.lineJoin = "round"; g.beginPath(); g.moveTo(L + 24, 0); g.lineTo(L - 4, -16); g.lineTo(L - 4, 16); g.closePath(); g.fill(); g.stroke();
+    g.restore();
+  }
+  const titleOf = () => (R.rec ? `Replay: ${R.raider.name} → you` : `${R.owner.name}'s house`) + ` · 💥 ${R.broken.size}`;
   function drawRaid(now) {
-    g.setTransform(1, 0, 0, 1, 0, 0);
+    const dt = Math.min(100, now - (R.lastDraw || now)); R.lastDraw = now;
+    if (R.hadBall && !R.ball) { R.settle = now + 1500; if (!R.rec && !R.done) raidBar(); } R.hadBall = !!R.ball;
+    if (R.shownDown !== R.broken.size) { R.shownDown = R.broken.size; $q(".sg-title").textContent = titleOf(); }
+    camAim(dt, now); R.shake = R.shake > 0.3 ? R.shake * Math.exp(-dt / 110) : 0;
+    const c = R.cam, sx = (Math.random() - 0.5) * R.shake, sy = (Math.random() - 0.5) * R.shake;
+    g.setTransform(c.z, 0, 0, c.z, VW / 2 - c.x * c.z + sx, H / 2 - c.y * c.z + sy);
     sky();
     R.from.pieces.forEach((pc) => shadowOf(R.AX + pc.x, GROUND - pc.y + dims(pc).h / 2, dims(pc).w));
     R.from.pieces.forEach((pc) => pieceArt(pc, R.AX + pc.x, GROUND - pc.y, pc.a || 0));
     if (R.guns.roofSling) pieceArt({ m: "weapon", s: "sling", id: "roof" }, R.guns.sling[0], R.guns.sling[1] + 38, 0);
     monArt(R.raider, R.AX + R.from.mon.x, GROUND - R.from.mon.y);
-    // the chosen weapon glows
-    if (!R.rec && R.guns[R.weapon]) { const [gx, gy] = R.guns[R.weapon]; g.strokeStyle = "rgba(255,211,77,.9)"; g.lineWidth = 4; g.setLineDash([6, 6]); g.beginPath(); g.arc(gx, gy, 26, 0, 7); g.stroke(); g.setLineDash([]); }
-    if (R.aimShow && R.step < R.aimShow.until) { // a replay: show the pull for a moment
-      const [lx, ly] = R.aimShow.at, d = R.aimShow.p * 150, px = lx - Math.cos(R.aimShow.a) * d, py = ly - Math.sin(R.aimShow.a) * d;
-      g.strokeStyle = "#6b3e1f"; g.lineWidth = 5; g.beginPath(); g.moveTo(lx, ly); g.lineTo(px, py); g.stroke();
+    if (!R.rec && !R.done && !R.ball && R.ammo && R.ammo !== "zap") {
+      if (R.guns[R.weapon]) { const [gx, gy] = R.guns[R.weapon]; g.strokeStyle = "rgba(255,211,77,.9)"; g.lineWidth = 4; g.setLineDash([6, 6]); g.beginPath(); g.arc(gx, gy, 26, 0, 7); g.stroke(); g.setLineDash([]); }
+      drawAim(launchAt(), R.ang, R.charge ? chargeP(now) : R.lastP ?? 0.5, true);
+      if (R.lastHit) { const [hx, hy] = R.lastHit; g.strokeStyle = "rgba(214,40,40,.85)"; g.lineWidth = 6; g.lineCap = "round"; g.beginPath(); g.moveTo(hx - 13, hy - 13); g.lineTo(hx + 13, hy + 13); g.moveTo(hx + 13, hy - 13); g.lineTo(hx - 13, hy + 13); g.stroke(); }
     }
+    if (R.aimShow && R.step < R.aimShow.until) drawAim(R.aimShow.at, R.aimShow.a, R.aimShow.p, false); // a replay: show the aim for a moment
     R.blocks.forEach((b) => { if (!R.broken.has(b.plugin.pc.id)) shadowOf(b.position.x, b.position.y + dims(b.plugin.pc).h / 2, dims(b.plugin.pc).w); });
     R.blocks.forEach((b) => { if (!R.broken.has(b.plugin.pc.id)) pieceArt(b.plugin.pc, b.position.x, b.position.y, b.angle, b.plugin.hp / b.plugin.max, "", b.plugin.burn > 0); });
     monArt(R.owner, R.mon.position.x, R.mon.position.y, R.monHit);
     R.debris.forEach((d) => { d.x += d.vx; d.y += d.vy; d.vy += 0.5; d.r = (d.r || 0) + d.vx * 0.05; g.save(); g.translate(d.x, d.y); g.rotate(d.r); g.fillStyle = MAT[d.m].fill; g.strokeStyle = MAT[d.m].line; g.lineWidth = 1.5; g.beginPath(); g.moveTo(-6, -4); g.lineTo(5, -6); g.lineTo(6, 4); g.lineTo(-4, 6); g.closePath(); g.fill(); g.stroke(); g.restore(); });
+    if (R.ball) { R.trail.push([R.ball.position.x, R.ball.position.y]); if (R.trail.length > 18) R.trail.shift(); } else R.trail.length = 0;
+    R.trail.forEach(([x, y], i) => { const k = i / R.trail.length; g.fillStyle = `rgba(255,255,255,${0.55 * k})`; g.beginPath(); g.arc(x, y, 3 + 9 * k, 0, 7); g.fill(); });
     [R.ball, ...R.extra].filter(Boolean).forEach((b) => ammoArt(b.plugin.ammo, b.position.x, b.position.y, b.circleRadius, b.angle, b.plugin.lift >= 1 && R.step - b.plugin.at < (b.plugin.liftFor || 1e9)));
+    if (R.muzzle && now - R.muzzle.t < 160) { const k = 1 - (now - R.muzzle.t) / 160; g.save(); g.translate(R.muzzle.x, R.muzzle.y); g.rotate(R.muzzle.a); g.fillStyle = `rgba(255,220,120,${k})`;
+      g.beginPath(); g.moveTo(0, -20 * k); g.lineTo(80 * k, 0); g.lineTo(0, 20 * k); g.closePath(); g.fill(); g.beginPath(); g.arc(0, 0, 24 * k, 0, 7); g.fill(); g.restore(); }
     if (R.wind > 0) { g.strokeStyle = "rgba(255,255,255,.75)"; g.lineWidth = 3; for (let i = 0; i < 14; i++) { const y = 260 + ((i * 97) % 520), x = ((now / 3 + i * 230) % (W + 300)) - 150; g.beginPath(); g.moveTo(x, y); g.quadraticCurveTo(x + 60, y - 10, x + 120, y); g.stroke(); } }
     if (R.pull > 0 && R.guns.magnet) { const [mx, my] = R.guns.magnet; g.strokeStyle = "rgba(214,40,40,.35)"; g.lineWidth = 3; for (let i = 0; i < 5; i++) { const k = ((now / 400 + i / 5) % 1); g.beginPath(); g.arc(mx, my, 40 + k * 900, -0.5, 0.5); g.stroke(); } }
     R.bolts = R.bolts.filter((bo) => now - bo.t < 450);
-    R.bolts.forEach((bo) => { const r = seeded(bo.seed + 11), k = 1 - (now - bo.t) / 450; g.strokeStyle = `rgba(255,250,170,${k})`; g.lineWidth = 7; g.shadowColor = "#fff6b0"; g.shadowBlur = 20; g.beginPath(); g.moveTo(bo.x + (r() - 0.5) * 40, 0);
-      for (let y = 0; y < bo.y; y += 60) g.lineTo(bo.x + (r() - 0.5) * 50, y); g.lineTo(bo.x, bo.y); g.stroke(); g.shadowBlur = 0; g.fillStyle = `rgba(255,255,220,${k * 0.25})`; g.fillRect(0, 0, W, H); });
-    if (R.flash && now - R.flash.t < 350) { const k = (now - R.flash.t) / 350; g.fillStyle = R.flash.fire ? `rgba(255,120,30,${1 - k})` : `rgba(255,190,60,${1 - k})`; g.beginPath(); g.arc(R.flash.x, R.flash.y, R.flash.r * (0.35 + 0.7 * k), 0, 7); g.fill(); }
-    if (R.aim) { // the pull, and dots showing where it goes
-      const [vx, vy] = R.aim.v, [lx, ly] = launchAt(), lift = (WEAPON[R.weapon] || {}).lift || 0; g.fillStyle = "rgba(29,43,37,.55)";
-      let x = lx, y = ly, ux = vx, uy = vy;
-      for (let i = 0; i < 26; i++) { for (let s = 0; s < 3; s++) { x += ux; y += uy; uy += 0.27 * (1 - lift); } g.beginPath(); g.arc(x, y, 5 - i * 0.12, 0, 7); g.fill(); }
-      g.strokeStyle = "#6b3e1f"; g.lineWidth = 5; g.beginPath(); g.moveTo(lx, ly); g.lineTo(R.aim.p[0], R.aim.p[1]); g.stroke();
-      if (R.ammo) ammoArt(R.ammo, R.aim.p[0], R.aim.p[1], AMMO[R.ammo].r, 0);
-    }
-    g.font = "700 26px 'Barlow Semi Condensed',sans-serif"; g.fillStyle = "#1d2b25"; g.textAlign = "right";
-    g.fillText(`${R.rec ? `Replay · ${R.raider.name} → your house` : `${R.owner.name}'s house`} · ${R.broken.size} pieces down${R.monHit ? " · monster hit!" : ""}`, W - 40, 52);
+    R.bolts.forEach((bo) => { const r = seeded(bo.seed + 11), k = 1 - (now - bo.t) / 450; g.strokeStyle = `rgba(255,250,170,${k})`; g.lineWidth = 7; g.shadowColor = "#fff6b0"; g.shadowBlur = 20; g.beginPath(); g.moveTo(bo.x + (r() - 0.5) * 40, -600);
+      for (let y = -600; y < bo.y; y += 60) g.lineTo(bo.x + (r() - 0.5) * 50, y); g.lineTo(bo.x, bo.y); g.stroke(); g.shadowBlur = 0; });
+    if (R.flash && now - R.flash.t < 350) { const k = (now - R.flash.t) / 350; g.fillStyle = R.flash.fire ? `rgba(255,120,30,${1 - k})` : `rgba(255,190,60,${1 - k})`; g.beginPath(); g.arc(R.flash.x, R.flash.y, R.flash.r * (0.35 + 0.7 * k), 0, 7); g.fill();
+      g.strokeStyle = `rgba(255,255,255,${0.8 * (1 - k)})`; g.lineWidth = 10 * (1 - k); g.beginPath(); g.arc(R.flash.x, R.flash.y, R.flash.r * (0.4 + 1.1 * k), 0, 7); g.stroke(); }
+    drawFx(dt, now);
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    R.bolts.forEach((bo) => { g.fillStyle = `rgba(255,255,220,${(1 - (now - bo.t) / 450) * 0.3})`; g.fillRect(0, 0, VW, H); }); // the sky lights up
+    hudFrame(now);
   }
   function ammoArt(ammo, x, y, r, a, rocket = false) {
     const k = AMMO[ammo] || AMMO.stone;
@@ -632,74 +912,91 @@
     if (!root || root.hidden) return;
     const pt = toWorld(e);
     if (view === "build") { if (B) buildPointer(kind, pt); return; }
-    if (!R || R.done || R.replay) return;
-    if (kind === "down" && R.ball && R.ball.plugin.ammo === "cluster" && !R.ball.plugin.split) { if (split()) { R.shots[R.shots.length - 1].k = R.step; raidBar(); } return; }
-    if (kind === "down" && R.ammo === "zap" && R.left.zap > 0 && pt[0] > R.TX - 40 && !R.ball) { record({ w: "sling", ammo: "zap", x: Math.round(pt[0]), s: R.step }); return; }
-    const [lx, ly] = launchAt(), max = 150, wp = WEAPON[R.weapon] || WEAPON.sling;
-    if (kind === "down" && Math.hypot(pt[0] - lx, pt[1] - ly) < 170 && !R.ball && R.ammo && R.ammo !== "zap") { R.aim = { p: [lx, ly], v: [0, 0], power: 0 }; e.preventDefault(); }
-    else if (kind === "move" && R.aim) {
-      let dx = pt[0] - lx, dy = pt[1] - ly; const d = Math.hypot(dx, dy); if (d > max) { dx *= max / d; dy *= max / d; }
-      let ang = Math.atan2(-dy, -dx); // where the shot goes: opposite the pull
-      if (wp.steep) ang = Math.max(-85 * Math.PI / 180, Math.min(-55 * Math.PI / 180, ang)); // the mortar only fires steeply upward
-      const power = Math.min(1, d / max), sp = wp.speed * power;
-      R.aim = { p: [lx + dx, ly + dy], v: [Math.cos(ang) * sp, Math.sin(ang) * sp], power };
-    } else if (kind === "up" && R.aim) { const a = R.aim; R.aim = null; if (a.power > 0.12) fire(a.v[0], a.v[1], +a.power.toFixed(2)); }
+    if (view !== "fight" || !R || R.done || R.rec) return;
+    const ps = R.pointers;
+    if (kind === "down") ps.set(e.pointerId, pt); else if (kind === "move" && ps.has(e.pointerId)) ps.set(e.pointerId, pt); else if (kind === "up") ps.delete(e.pointerId);
+    if (ps.size >= 2) { // two fingers: zoom
+      const [p1, p2] = [...ps.values()], d = Math.hypot(p1[0] - p2[0], p1[1] - p2[1]) || 1;
+      if (R.pinch) R.zoom = zoomClamp(R.pinch.z * d / R.pinch.d); else R.pinch = { d, z: R.zoom };
+      R.aiming = false; return;
+    }
+    if (kind === "up") { if (!ps.size) R.pinch = null; R.aiming = false; return; }
+    const w = camInv(pt);
+    if (kind === "down") {
+      if (splittable()) return doSplit();
+      if (R.ammo === "zap" && R.left.zap > 0 && !R.ball && w[0] > R.TX - 40 && R.shots.length < cfg.shots) { record({ w: "sling", ammo: "zap", x: Math.round(w[0]), s: R.step }); return; }
+      const other = Object.keys(R.guns).find((k) => k !== R.weapon && WEAPON[k] && !WEAPON[k].once && Math.hypot(R.guns[k][0] - w[0], R.guns[k][1] - w[1]) < 45);
+      if (other) { SND.play("click"); return pickWeapon(other); } // tap another of your weapons to fire from it
+      R.aiming = true; e.preventDefault();
+    }
+    if (R.aiming && kind !== "up") { const [lx, ly] = launchAt(); if (Math.hypot(w[0] - lx, w[1] - ly) > 30) setAng(Math.atan2(w[1] - ly, w[0] - lx)); } // point where you want it to go
   }
   async function finish() {
-    if (!R || R.done) return; R.done = true;
+    if (!R || R.done) return; R.done = true; R.charge = null; SND.charge(false);
     // anything knocked well out of place (moved over 1.5 blocks or turned more than ~50°) counts as down, like the pieces that broke
     const down = new Set(R.broken);
     R.blocks.forEach((b) => { const p = b.plugin, da = Math.abs(((b.angle - p.a0) % (2 * Math.PI) + 3 * Math.PI) % (2 * Math.PI) - Math.PI);
       if (b.label === "block" && !R.broken.has(p.pc.id) && (Math.hypot(b.position.x - p.x0, b.position.y - p.y0) > 66 || da > 0.9)) down.add(p.pc.id); });
     // where everything ended up: their house stays like this
     const end = R.blocks.filter((b) => !R.broken.has(b.plugin.pc.id)).map((b) => ({ id: b.plugin.pc.id, x: +(b.position.x - R.TX).toFixed(1), y: +(GROUND - b.position.y).toFixed(1), a: +b.angle.toFixed(4) }));
-    const raid = R, bar = $q(".sg-bar"); bar.replaceChildren(mk("span", "sg-info", "Counting the damage…"));
+    const raid = R; $q(".sg-bar").replaceChildren(); $q(".sg-act").replaceChildren(); $q(".sg-hud").hidden = true; hint("Counting the damage…");
     try {
       const d = await api("siege/raid", { to: raid.p.id, shots: raid.shots, broken: [...raid.broken], down: [...down], hit: raid.monHit, end,
         endMon: { x: raid.mon.position.x - raid.TX, y: GROUND - raid.mon.position.y } });
       const s = await api("siege"); data = s; S.me.coins = s.coins; renderCoins(); coins();
-      bar.replaceChildren(mk("span", "sg-info", `💥 ${d.broken.length} pieces down${d.hit ? ", monster hit" : ""}. You looted ${d.loot} coins from ${raid.owner.name}!`));
-    } catch (e) { bar.replaceChildren(mk("span", "sg-info", e.message)); }
-    bar.appendChild(backBtn("raid"));
+      if (R !== raid) return;
+      SND.play("win");
+      resultBoard("Raid complete!", [`💥 ${d.broken.length} ${d.broken.length === 1 ? "piece" : "pieces"} down`, d.hit ? "🎯 Monster hit!" : null, `🪙 +${d.loot} looted from ${raid.owner.name}`], [["Raid again", "raid", "red"], ["Home", "home", "blue"]]);
+    } catch (e) { if (R === raid) resultBoard("Didn't count", [e.message], [["Back", "raid", "blue"]]); }
   }
-  function stopRaid() { if (R) { M.Events.off(R.engine); M.Engine.clear(R.engine); R = null; } }
+  // a board over the field at the end of a raid or a replay
+  function resultBoard(title, lines, btns) {
+    hint("");
+    const panel = $q(".sg-panel"); panel.replaceChildren(); panel.className = "sg-panel result"; panel.hidden = false;
+    panel.appendChild(mk("h2", "sg-ribbon", title));
+    lines.filter(Boolean).forEach((l) => panel.appendChild(mk("p", "sg-res", l)));
+    const row = mk("div", "sg-row");
+    btns.forEach(([label, to, col]) => { const b = mk("button", "sg-btn small " + col, label); b.type = "button"; b.addEventListener("click", () => { SND.play("click"); typeof to === "function" ? to() : show(to); }); row.appendChild(b); });
+    panel.appendChild(row);
+  }
+  function stopRaid() { if (R) { SND.music(false); SND.charge(false); M.Events.off(R.engine); M.Engine.clear(R.engine); R = null; } }
 
   /* ---------- the shop and the raid log ---------- */
   function shop() {
     const panel = $q(".sg-panel");
-    panel.appendChild(mk("h3", "", "Shop"));
-    panel.appendChild(mk("p", "sg-note", "Weapons are bought once; then place them in your house (My house) to fire from them. Ammo works in every weapon that fires."));
-    const grid = mk("div", "sg-shop");
-    const item = (key, name, desc, price, owned, buyN, pic) => {
-      const d = mk("div", "sg-item");
-      if (pic) { const c = mk("canvas"); c.width = 120; c.height = 90; const x = c.getContext("2d"), sp = sprite(pic[0], pic[1]); const k = Math.min(110 / sp.width, 80 / sp.height); x.drawImage(sp, (120 - sp.width * k) / 2, (90 - sp.height * k) / 2, sp.width * k, sp.height * k); d.appendChild(c); }
+    panel.append(mk("h3", "", "Shop"), mk("p", "sg-note", "Weapons are yours for good: place them in My house to fire from them. Ammo works in every weapon."));
+    const item = (grid, key, name, desc, price, owned, buyN, pic) => {
+      const d = mk("div", "sg-item"); d.appendChild(pic);
       d.append(mk("b", "", name), mk("span", "", desc), mk("em", "", owned));
-      buyN.forEach((n) => { const b = mk("button", "", price * n ? `${n > 1 ? n + " for " : ""}${price * n} 🪙` : "Free"); b.type = "button";
+      buyN.forEach((n) => { const b = mk("button", "sg-btn small gold", price * n ? `${n > 1 ? n + " for " : ""}${price * n} 🪙` : "Free"); b.type = "button";
         if (key in cfg.weapons && data.inv[key]) { b.disabled = true; b.textContent = "Yours"; }
         b.addEventListener("click", () => buy(b, key, n, price * n)); d.appendChild(b); });
       grid.appendChild(d);
     };
-    Object.keys(cfg.weapons).filter((w) => w !== "sling").forEach((w) => item(w, WEAPON[w].name, WEAPON[w].desc, cfg.weapons[w].price, data.inv[w] ? "Owned" : "", [1], ["weapon", w]));
-    Object.keys(cfg.ammo).forEach((a) => item(a, AMMO[a].name, AMMO[a].desc, cfg.ammo[a], `You have ${data.inv[a] || 0}`, cfg.ammo[a] >= 20 ? [1, 3] : [1, 10]));
-    panel.appendChild(grid);
+    const guns = mk("div", "sg-shop"), ammo = mk("div", "sg-shop");
+    Object.keys(cfg.weapons).filter((w) => w !== "sling").forEach((w) => item(guns, w, WEAPON[w].name, WEAPON[w].desc, cfg.weapons[w].price, data.inv[w] ? "Owned" : "", [1], picSprite("weapon", w)));
+    Object.keys(cfg.ammo).forEach((a) => item(ammo, a, AMMO[a].name, AMMO[a].desc, cfg.ammo[a], `You have ${data.inv[a] || 0}`, cfg.ammo[a] >= 20 ? [1, 3] : [1, 10], picAmmo(a)));
+    panel.append(mk("h4", "", "Weapons"), guns, mk("h4", "", "Ammo"), ammo);
   }
   async function buy(btn, item, n, price) {
+    SND.play("click");
     if (!btn.classList.contains("ask")) { btn.classList.add("ask"); btn._txt = btn.textContent; btn.textContent = `Buy for ${price}?`; clearTimeout(btn._t); btn._t = setTimeout(() => { btn.classList.remove("ask"); btn.textContent = btn._txt; }, 3500); return; }
     clearTimeout(btn._t); btn.disabled = true;
-    try { const d = await api("siege/buy", { item, n }); data.inv = d.inv; S.me.coins = d.coins; renderCoins(); coins(); toast(item in cfg.weapons ? `Bought! Place your ${WEAPON[item].name.toLowerCase()} in your house to use it.` : "Bought!"); show("shop"); }
+    const top = $q(".sg-panel").scrollTop;
+    try { const d = await api("siege/buy", { item, n }); data.inv = d.inv; S.me.coins = d.coins; renderCoins(); coins(); SND.play("win"); toast(item in cfg.weapons ? `Bought! Place your ${WEAPON[item].name.toLowerCase()} in your house to use it.` : "Bought!"); show("shop"); $q(".sg-panel").scrollTop = top; }
     catch (e) { toast(e.message); btn.disabled = false; btn.classList.remove("ask"); btn.textContent = btn._txt; }
   }
   function raidLog() {
     const panel = $q(".sg-panel"); panel.appendChild(mk("h3", "", "Who raided my house"));
+    const rub = data.house.pieces.filter(isRubble).length;
+    if (rub) { const b = mk("button", "sg-btn small green", `Clear ${rub} chunks of rubble`); b.type = "button"; b.addEventListener("click", () => { SND.play("click"); show("build"); }); panel.appendChild(b); }
     if (!data.raids.length) { panel.appendChild(mk("p", "sg-note", "Nobody yet. Build it strong!")); return; }
     const ul = mk("ul", "sg-list");
     data.raids.forEach((r) => { const li = mk("li"), dt = new Date(r.at);
-      li.append(mk("b", "", r.name), mk("span", "", `${dt.toLocaleDateString("en-GB", { day: "numeric", month: "short" })} · ${r.broken} pieces down${r.hit ? " · hit your monster" : ""} · took ${r.loot} 🪙`));
-      if (r.replay) { const w = mk("button", "sg-go", "▶ Watch"); w.type = "button"; w.addEventListener("click", () => playReplay(r.id)); li.appendChild(w); }
+      li.append(face(r), mk("b", "", r.name), mk("span", "", `${dt.toLocaleDateString("en-GB", { day: "numeric", month: "short" })} · ${r.broken} pieces down${r.hit ? " · hit your monster" : ""} · took ${r.loot} 🪙`));
+      if (r.replay) { const w = mk("button", "sg-btn small blue", "▶ Watch"); w.type = "button"; w.addEventListener("click", () => { SND.play("click"); playReplay(r.id); }); li.appendChild(w); }
       ul.appendChild(li); });
     panel.appendChild(ul);
-    const rub = data.house.pieces.filter(isRubble).length;
-    if (rub) { const b = mk("button", "sg-go", `Clear ${rub} chunks of rubble`); b.type = "button"; b.addEventListener("click", () => show("build")); panel.appendChild(b); }
   }
 
   window.SIEGE_GAME = { open };

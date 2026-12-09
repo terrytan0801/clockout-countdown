@@ -213,7 +213,9 @@ body.calm .newsbtn .nmon{animation:none!important}
 .pmhead b{font:800 22px/1.1 var(--f-display)}
 .pmhead .btn{padding:9px 12px;font-size:13.5px}
 .pidea{border:2px solid var(--line);border-radius:14px;padding:12px 13px;display:grid;gap:4px;justify-items:start}
-.pidea.mine{border-color:#26a69a;background:#e6f6f4}
+.pidea.mine{border-color:#26a69a;background:#e6f6f4;color:#12332f} /* v95: dark text on the light card, also in dark mode */
+.pidea.mine .phol{color:#3d6b65}
+.pidea.mine .btn.ghost{color:#12332f;border-color:#12332f;background:transparent}
 .pidea .ptop{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:6px 8px;width:100%}
 .pidea .ptop b{font:700 16px/1.25 var(--f-mono);white-space:nowrap}
 .pidea .pdays{font:700 14px/1 var(--f-mono);background:#ffd34d;color:#3a2a00;border-radius:999px;padding:4px 8px;white-space:nowrap}
@@ -1553,7 +1555,7 @@ body.calm .fsprop span{animation:none}
     <span>Staying late? Tap <b>+ OT</b> on your card, then <b>Clock out</b> when you finally leave.</span>
     <span>Tap <b>⚡ Zap</b> on a cave-mate to buzz their phone. Once every 10 minutes per person.</span>
     <span>Twice a day, at random times, everyone's phone rings. Film 2 to 4 seconds of what you're doing; it all lands in <b>Days</b>.</span>
-    <span>v94.0</span>
+    <span>v95.0</span>
   </div>
 </div>
 
@@ -5509,7 +5511,8 @@ $("shareVid").addEventListener("click",async()=>{
 // Each entry: version, when it went out (Singapore time), what changed, and an optional short comic.
 // Add new updates at the top. Your monster hops in the News button until the newest one has been opened.
 const NEWS=[
-  {id:"v90-siege",v:"v90.0–94.0",at:"2026-12-01T23:00",title:"Siege: build a house, raid your friends",changes:[
+  {id:"v95-siege",v:"v90.0–95.0",at:"2026-12-09T12:00",title:"Siege: build a house, raid your friends",changes:[
+    "New: Siege plays like a real artillery game. Drag to aim (the angle shows on a dial), hold the big FIRE button to charge the power and let go to shoot. The camera chases your shot, hits shake the screen with sparks and damage numbers, and there's sound and a battle tune (🔊 to turn it off).",
     "Tap ⚔️ next to Home. Build your house with real gravity: drop wood, stone and glass blocks, planks, beams, triangles and logs anywhere on your plot, drag them, turn them, stack them up to 80 pieces. If it wobbles, it falls. Your first one is a free little hut.",
     "Raid a cave-mate's house from the weapons in your own house: a free slingshot, and in the shop a cannon, mortar, ballista, rocket launcher, giant fan and magnet. Place them anywhere in your house; pick one for each shot.",
     "Ammo is shared and bought: stones, iron balls, bombs, fire pots (wood burns away), cluster shots (tap to split) and ZUPPER ZAP (tap their house and lightning strikes from the sky). Fire as long as your ammo lasts. Every piece you knock down loots coins (never more than 10% of theirs). Once a day each.",
