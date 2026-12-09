@@ -961,6 +961,9 @@ body.sleeping *{animation-play-state:paused!important}
 .pages{display:flex;overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-width:none;-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain}
 .pages::-webkit-scrollbar{display:none}
 .npage{flex:0 0 100%;scroll-snap-align:start;scroll-snap-stop:always;display:flex;flex-direction:column;gap:8px;padding:2px 2px 4px;box-sizing:border-box}
+.news .pages{align-items:flex-start}
+.news .npage{max-height:calc(100dvh - 190px);overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin} /* v95: a week per page; a long week scrolls inside its own page */
+.npage .strip+.ntitle{margin-top:8px}
 .strip{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .strip.n1 .frame,.strip.n3 .frame:last-child{grid-column:1/-1}
 .frame{margin:0;border:2.5px solid var(--ink);border-radius:12px;overflow:hidden;background:var(--bg);display:flex;flex-direction:column}
@@ -5802,26 +5805,40 @@ function updatePeek(){
   btn.setAttribute("aria-label",unseen?"News: something new to read":"News: updates to Clock-out");
   btn.hidden=false;
 }
-// One comic page per update, newest first. Swipe left for older updates, right for newer ones.
+// v95: one page per week (Monday to Sunday, Singapore dates), newest first; each update in it keeps its title and comic.
+// Swipe left for older weeks, right for newer ones.
+function newsWeeks(){
+  const weeks=[];
+  comicNews().forEach(n=>{
+    const d=new Date(n.at.slice(0,10)+"T00:00:00Z");d.setUTCDate(d.getUTCDate()-(d.getUTCDay()+6)%7);
+    const k=d.toISOString().slice(0,10), last=weeks[weeks.length-1];
+    if(last&&last.k===k) last.items.push(n); else weeks.push({k,items:[n]});
+  });
+  return weeks;
+}
 function openNews(){
   const fresh=lsGet(LS_NEWS)!==NEWS[0].id, box=$("newsPages");box.replaceChildren();
-  comicNews().forEach((n,i)=>{
-    const pg=document.createElement("article");pg.className="npage";pg.setAttribute("aria-label",`${n.v}: ${n.title}`);
+  newsWeeks().forEach(({items},i)=>{
+    const top=items[0], first=items[items.length-1].v.split("–")[0], lastV=top.v.split("–").pop(), ver=first===lastV?first:`${first}–${lastV.replace(/^v/,"")}`;
+    const pg=document.createElement("article");pg.className="npage";pg.setAttribute("aria-label",`${ver}: ${items.map(n=>n.title).join("; ")}`);
     const h=document.createElement("div");h.className="nhead";
-    const v=document.createElement("span");v.className="nver";v.textContent=n.v;h.appendChild(v);
-    const d=document.createElement("time");d.className="ndate";d.dateTime=n.at+"+08:00";d.textContent=newsWhen(n.at);h.appendChild(d);
+    const v=document.createElement("span");v.className="nver";v.textContent=ver;h.appendChild(v);
+    const d=document.createElement("time");d.className="ndate";d.dateTime=top.at+"+08:00";d.textContent=newsWhen(top.at);h.appendChild(d);
     if(i===0&&fresh){const nw=document.createElement("span");nw.className="nnew";nw.textContent="New";h.appendChild(nw);}
     pg.appendChild(h);
-    const t=document.createElement("b");t.className="ntitle";t.textContent=n.title;pg.appendChild(t);
-    const grid=document.createElement("div");grid.className=`strip n${n.panels.length}`;
-    n.panels.forEach(pn=>{
-      const f=document.createElement("figure");f.className="frame";
-      f.appendChild(panelArt(pn.art));
-      const c=document.createElement("figcaption");c.textContent=pn.title;c.title=pn.text;f.appendChild(c);
-      f.setAttribute("aria-label",`${pn.title}. ${pn.text}`);
-      grid.appendChild(f);
+    items.forEach(n=>{
+      const t=document.createElement("b");t.className="ntitle";t.textContent=n.title;pg.appendChild(t);
+      const grid=document.createElement("div");grid.className=`strip n${n.panels.length}`;
+      n.panels.forEach(pn=>{
+        const f=document.createElement("figure");f.className="frame";
+        f.appendChild(panelArt(pn.art));
+        const c=document.createElement("figcaption");c.textContent=pn.title;c.title=pn.text;f.appendChild(c);
+        f.setAttribute("aria-label",`${pn.title}. ${pn.text}`);
+        grid.appendChild(f);
+      });
+      pg.appendChild(grid);
     });
-    pg.appendChild(grid);box.appendChild(pg);
+    box.appendChild(pg);
   });
   $("newsSheet").hidden=false;box.scrollLeft=0;showPage(0,false);
   if(fresh){lsSet(LS_NEWS,NEWS[0].id);updatePeek();}
