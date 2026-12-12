@@ -131,7 +131,7 @@
 .mon.ball .pu{transform:translate(2px,1.5px)}
 @keyframes m-dribble{0%,100%{transform:translateY(0)}50%{transform:translateY(-24px)}}
 .gtr-neck{stroke:#6b3b24;stroke-width:4;stroke-linecap:round}.gtr-head{fill:#4a2816}.gtr-body{fill:#e08a3c;stroke:#9a5420;stroke-width:1.2}.gtr-hole{fill:#3a2010}.gtr-str{stroke:#fff6dc;stroke-width:.6}
-.note{font:700 16px sans-serif;fill:var(--mc);animation:m-note 2.4s ease-out infinite}.note.n2{animation-delay:1.2s}
+svg .note{font:700 16px sans-serif;fill:var(--mc);animation:m-note 2.4s ease-out infinite}svg .note.n2{animation-delay:1.2s} /* v96: svg only, so pinned notes (.note) stay still */
 .mon.guitar .b{transform-origin:50px 90px;animation:m-sway2 1.6s ease-in-out infinite}
 @keyframes m-sway2{0%,100%{transform:rotate(-5deg)}50%{transform:rotate(5deg)}}
 @keyframes m-note{0%{transform:translateY(6px);opacity:0}25%{opacity:1}100%{transform:translateY(-16px);opacity:0}}

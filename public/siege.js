@@ -6,6 +6,8 @@
    v95: plays like an artillery game: drag to set the angle, hold FIRE to charge the power, the camera follows the
    shot, hits shake the screen and throw sparks and damage numbers, sound and a battle tune made with Web Audio,
    and game-style menus over a full-screen field.
+   v96: friendlier: first-time tips; in a raid, two big buttons (weapon, ammo) open a chooser instead of a long bar;
+   building shows a see-through preview under your finger, zooms and pans with two fingers, and has Undo.
    Loaded on first open, with Matter.js (public/vendor). Uses the app's api, S, toast, renderCoins, monImage.
    Landscape only: on a phone held upright the whole game is turned sideways, and taps are turned back. */
 (function () {
@@ -66,7 +68,7 @@
     cv.addEventListener("pointerdown", (e) => onPointer("down", e));
     cv.addEventListener("pointermove", (e) => onPointer("move", e));
     addEventListener("pointerup", (e) => onPointer("up", e)); addEventListener("pointercancel", (e) => onPointer("up", e));
-    cv.addEventListener("wheel", (e) => { if (R) { e.preventDefault(); R.zoom = zoomClamp(R.zoom * (e.deltaY > 0 ? 0.9 : 1.1)); } }, { passive: false });
+    cv.addEventListener("wheel", (e) => { const k = e.deltaY > 0 ? 0.9 : 1.1; if (R) { e.preventDefault(); R.zoom = zoomClamp(R.zoom * k); } else if (B) { e.preventDefault(); B.z = Math.max(0.8, Math.min(2.6, B.z * k)); clampBuildCam(); } }, { passive: false });
     const shoot = $q(".sg-shoot");
     shoot.addEventListener("pointerdown", (e) => { e.preventDefault(); try { shoot.setPointerCapture(e.pointerId); } catch (x) {} chargeStart(); });
     ["pointerup", "pointercancel"].forEach((t) => shoot.addEventListener(t, chargeEnd));
@@ -109,6 +111,7 @@
     $q(".sg-title").textContent = TITLES[v] || "Siege";
     const panel = $q(".sg-panel"); panel.className = "sg-panel"; panel.hidden = v === "build"; panel.replaceChildren(); panel.scrollTop = 0;
     $q(".sg-bar").replaceChildren(); $q(".sg-act").replaceChildren(); $q(".sg-hud").hidden = true; hint("");
+    const coach = $q(".sg-coach"); if (coach) coach.remove(); unfocus(); const pick = $q(".sg-pick"); if (pick) pick.remove();
     if (!data) return;
     if (v === "build") return startBuild();
     menuScene();
@@ -146,6 +149,9 @@
       ["log", "📜", "Who raided me", data.raids.length ? `${data.raids.length} ${data.raids.length === 1 ? "raid" : "raids"}` : "Nobody yet", "blue"]]
       .forEach(([v, ic, name, sub, col]) => { const b = mk("button", "sg-btn " + col); b.type = "button"; b.append(mk("i", "", ic), mk("b", "", name), mk("small", "", sub));
         b.addEventListener("click", () => { SND.play("click"); show(v); }); menu.appendChild(b); });
+    const how = mk("button", "sg-skip", "❓ How to play"); how.type = "button";
+    how.addEventListener("click", () => { SND.play("click"); localStorage.removeItem("siege.tips"); toast("Tips will show again in My house and on your next raid."); });
+    logo.appendChild(how);
     panel.append(logo, menu);
   }
   // the floating tip under the top bar
@@ -457,19 +463,25 @@
 
   /* ---------- build mode: a sandbox with gravity ---------- */
   let B = null, tool = { m: "wood", s: "b", a: 0 };
-  const BZ = 1.1, BCX = W / 2, BCY = GROUND - 180; // the build view is zoomed in on the plot, ground low enough to clear the item bar
-  const toBuild = ([x, y]) => [(x - VW / 2) / BZ + BCX, (y - H / 2) / BZ + BCY];
-  function startBuild() {
-    const h = data.house, x0 = (W - cfg.plot.w) / 2;
+  // v96: the build view starts on the whole plot (ground above the item bar), then zooms (pinch, wheel) and pans (two fingers)
+  const BZ0 = 1.1, BCX = W / 2, BCY = GROUND - 180;
+  const toBuild = ([x, y]) => [(x - VW / 2) / B.z + B.cx, (y - H / 2) / B.z + B.cy];
+  function startBuild(house = data.house, keep = null) {
+    const h = house, x0 = (W - cfg.plot.w) / 2;
     const engine = M.Engine.create({ enableSleeping: true });
     const bodies = h.pieces.map((pc) => { const b = makeBody(pc, x0); M.Sleeping.set(b, true); return b; });
     const mon = M.Bodies.circle(x0 + h.mon.x, GROUND - h.mon.y, MON_R, { density: 0.002, friction: 0.8, restitution: 0.1, label: "mon" });
     M.Sleeping.set(mon, true);
     M.Composite.add(engine.world, [ground(), ...bodies, mon]);
-    B = { engine, x0, bodies, mon, sel: null, drag: null };
+    B = { engine, x0, bodies, mon, sel: null, drag: null, ghost: null, pinch: null, pointers: new Map(), undo: keep ? keep.undo : [], z: keep ? keep.z : BZ0, cx: keep ? keep.cx : BCX, cy: keep ? keep.cy : BCY };
+    if (!keep) { // start zoomed on the house itself: its top near the top bar, the ground just above the item bar
+      const top = Math.max(160, h.mon.y + MON_R, ...h.pieces.map((pc) => { const d = dims(pc) || {}; return (pc.y || 0) + Math.max(d.w || 0, d.h || 0) / 2; })) + 90;
+      B.z = Math.max(BZ0, Math.min(2.2, 0.57 * H / top)); B.cx = x0 + cfg.plot.w / 2; B.cy = GROUND - 0.22 * H / B.z; clampBuildCam();
+    }
     monImg(S.me);
     buildBar();
     runLoop(() => B && B.engine === engine, () => M.Engine.update(engine, STEP), drawBuild);
+    if (!keep) tips("build");
   }
   function stopBuild() { if (B) { M.Engine.clear(B.engine); B = null; } }
   const outOfPlot = (b) => { const x = b.position.x - B.x0, y = GROUND - b.position.y; return x < -40 || x > cfg.plot.w + 40 || y > cfg.plot.h || y < -30; };
@@ -478,6 +490,11 @@
     const had = data.house.pieces.reduce((n, pc) => n + costOf(pc), 0);
     return Math.max(0, B.bodies.filter((b) => !outOfPlot(b)).reduce((n, b) => n + costOf(b.plugin.pc), 0) - had);
   }
+  // Undo: the house as it stood before each change (up to 30 changes back)
+  const stateOf = () => ({ pieces: B.bodies.map((b) => ({ ...b.plugin.pc, x: b.position.x - B.x0, y: GROUND - b.position.y, a: b.angle })), mon: { x: B.mon.position.x - B.x0, y: GROUND - B.mon.position.y } });
+  function snap() { B.undo.push(stateOf()); if (B.undo.length > 30) B.undo.shift(); }
+  function undo() { const st = B.undo.pop(); if (!st) return; const keep = { undo: B.undo, z: B.z, cx: B.cx, cy: B.cy }; stopBuild(); startBuild(st, keep); }
+  function clampBuildCam() { B.cx = Math.max(B.x0 - 100, Math.min(B.x0 + cfg.plot.w + 100, B.cx)); B.cy = Math.max(GROUND - cfg.plot.h, Math.min(GROUND - 60, B.cy)); }
   function buildBar() {
     const bar = $q(".sg-bar"); bar.replaceChildren();
     const placed = new Set(B.bodies.filter((b) => isWeapon(b.plugin.pc)).map((b) => b.plugin.pc.s));
@@ -486,43 +503,66 @@
       grp("mats", ["wood", "stone", "glass"].map((m) => ({ pic: picSprite(m, "b"), label: MAT[m].name, badge: `${cfg.mats[m]}🪙`, on: () => { tool.m = m; tool.w = null; }, pressed: !tool.w && tool.m === m }))),
       grp("shapes", Object.keys(SHAPE_NAME).map((s) => ({ pic: picSprite(tool.m, s), label: SHAPE_NAME[s], badge: `×${cfg.shapes[s].u}`, on: () => { tool.s = s; tool.w = null; }, pressed: !tool.w && tool.s === s }))),
       grp("guns", Object.keys(cfg.weapons).filter((w) => data.inv[w]).map((w) => ({ pic: picSprite("weapon", w), label: WEAPON[w].name.split(" ")[0], badge: placed.has(w) ? "✓" : "", on: () => { tool.w = w; }, pressed: tool.w === w, off: placed.has(w) }))),
-      grp("tools", [["⟲", "Turn", () => turnSel(-1)], ["⟳", "Turn", () => turnSel(1)], ["🗑", "Remove", delSel, B.sel === B.mon]].map(([text, label, on, no]) => ({ text, label, on, off: !B.sel || no }))),
+      grp("tools", [["↶", "Undo", undo, !B.undo.length], ["⟲", "Turn", () => turnSel(-1), !B.sel], ["⟳", "Turn", () => turnSel(1), !B.sel], ["🗑", "Remove", delSel, !B.sel || B.sel === B.mon]].map(([text, label, on, off]) => ({ text, label, on, off }))),
     );
     const c = planCost(), save = mk("button", "sg-go", c ? `Save · ${c} 🪙` : "Save"); save.type = "button"; save.addEventListener("click", () => { SND.play("click"); saveHouse(save); });
     $q(".sg-act").replaceChildren(save);
     $q(".sg-title").textContent = `My house · ${blocksIn().length}/${cfg.maxBlocks}`;
+    refocus();
   }
-  function turnSel(dir) { const b = B.sel; if (!b) return; M.Sleeping.set(b, false); M.Body.setAngle(b, b.angle + dir * Math.PI / 12); M.Body.setAngularVelocity(b, 0); }
-  function delSel() { const b = B.sel; if (!b || b === B.mon) return; M.Composite.remove(B.engine.world, b); B.bodies.splice(B.bodies.indexOf(b), 1); B.sel = null; }
-  function buildPointer(kind, pt) {
+  function turnSel(dir) { const b = B.sel; if (!b) return; snap(); M.Sleeping.set(b, false); M.Body.setAngle(b, b.angle + dir * Math.PI / 12); M.Body.setAngularVelocity(b, 0); }
+  function delSel() { const b = B.sel; if (!b || b === B.mon) return; snap(); M.Composite.remove(B.engine.world, b); B.bodies.splice(B.bodies.indexOf(b), 1); B.sel = null; }
+  // what's under a finger: the piece itself, or failing that the nearest one within a fingertip
+  function pickAt(x, y) {
+    const all = [B.mon, ...B.bodies.slice().reverse()], r = 16 / B.z;
+    for (const [dx, dy] of [[0, 0], [r, 0], [-r, 0], [0, r], [0, -r]]) { const hit = M.Query.point(all, { x: x + dx, y: y + dy })[0]; if (hit) return hit; }
+    return null;
+  }
+  function endDrag() {
+    const d = B.drag; B.drag = null;
+    M.Body.setStatic(d.body, false); M.Sleeping.set(d.body, false);
+    if (!d.moved) { B.undo.pop(); B.sel = B.sel === d.body ? null : d.body; } // only a tap: it selects, nothing to undo
+    buildBar();
+  }
+  function place(x, y) {
+    let pc;
+    if (tool.w) { pc = { id: rid(), m: "weapon", s: tool.w, x: x - B.x0, y: GROUND - y, a: 0 }; tool.w = null; } // a weapon you own (one of each)
+    else pc = { id: rid(), m: tool.m, s: tool.s, x: x - B.x0, y: GROUND - y, a: tool.a }; // dropped where you let go; gravity does the rest
+    snap();
+    const b = makeBody(pc, B.x0); M.Composite.add(B.engine.world, b); B.bodies.push(b); B.sel = b; buildBar();
+  }
+  function buildPointer(kind, pt, e) {
+    const ps = B.pointers;
+    if (kind === "down") ps.set(e.pointerId, pt); else if (kind === "move" && ps.has(e.pointerId)) ps.set(e.pointerId, pt); else if (kind === "up") ps.delete(e.pointerId);
+    if (ps.size >= 2) { // two fingers: zoom and move the view; whatever one finger was doing stops
+      if (B.drag) endDrag(); B.ghost = null;
+      const [p1, p2] = [...ps.values()], mid = [(p1[0] + p2[0]) / 2, (p1[1] + p2[1]) / 2], d = Math.hypot(p1[0] - p2[0], p1[1] - p2[1]) || 1;
+      if (!B.pinch) B.pinch = { d, z: B.z, at: toBuild(mid) };
+      else { B.z = Math.max(0.8, Math.min(2.6, B.pinch.z * d / B.pinch.d)); B.cx = B.pinch.at[0] - (mid[0] - VW / 2) / B.z; B.cy = B.pinch.at[1] - (mid[1] - H / 2) / B.z; clampBuildCam(); }
+      return;
+    }
+    if (B.pinch) { if (!ps.size) B.pinch = null; return; } // wait for both fingers to lift
     const [x, y] = toBuild(pt);
     if (kind === "down") {
-      const hit = M.Query.point([B.mon, ...B.bodies.slice().reverse()], { x, y })[0];
-      if (hit && hit.label === "rubble") { M.Composite.remove(B.engine.world, hit); B.bodies.splice(B.bodies.indexOf(hit), 1); buildBar(); return; } // tap rubble to throw it away (free)
-      if (hit) { B.drag = { body: hit, off: [hit.position.x - x, hit.position.y - y], from: [x, y], moved: false }; M.Body.setStatic(hit, true); return; }
+      const hit = pickAt(x, y);
+      if (hit && hit.label === "rubble") { snap(); M.Composite.remove(B.engine.world, hit); B.bodies.splice(B.bodies.indexOf(hit), 1); SND.play("break-" + hit.plugin.pc.m); buildBar(); return; } // tap rubble to throw it away (free)
+      if (hit) { snap(); B.drag = { body: hit, off: [hit.position.x - x, hit.position.y - y], from: [x, y], moved: false }; M.Body.setStatic(hit, true); return; }
       if (y > GROUND - 4 || x < B.x0 - 60 || x > B.x0 + cfg.plot.w + 60 || y < GROUND - cfg.plot.h - 40) { B.sel = null; buildBar(); return; }
-      let pc;
-      if (tool.w) { // place a weapon you own (one of each)
-        if (B.bodies.some((b) => isWeapon(b.plugin.pc) && b.plugin.pc.s === tool.w)) return toast(`Your ${WEAPON[tool.w].name.toLowerCase()} is already in your house.`);
-        pc = { id: rid(), m: "weapon", s: tool.w, x: x - B.x0, y: GROUND - y, a: 0 }; tool.w = null;
-      } else {
-        if (blocksIn().length >= cfg.maxBlocks) return toast(`A house has at most ${cfg.maxBlocks} pieces.`);
-        pc = { id: rid(), m: tool.m, s: tool.s, x: x - B.x0, y: GROUND - y, a: tool.a }; // drop it where you tapped; gravity does the rest
-      }
-      const b = makeBody(pc, B.x0); M.Composite.add(B.engine.world, b); B.bodies.push(b); B.sel = b; buildBar();
-    } else if (kind === "move" && B.drag) {
-      const d = B.drag; if (Math.hypot(x - d.from[0], y - d.from[1]) > 6) d.moved = true;
-      M.Body.setPosition(d.body, { x: x + d.off[0], y: Math.min(GROUND - 10, y + d.off[1]) }); M.Body.setVelocity(d.body, { x: 0, y: 0 });
-    } else if (kind === "up" && B.drag) {
-      const d = B.drag; B.drag = null;
-      M.Body.setStatic(d.body, false); M.Sleeping.set(d.body, false);
-      if (!d.moved) B.sel = B.sel === d.body ? null : d.body;
-      buildBar();
+      if (tool.w && B.bodies.some((b) => isWeapon(b.plugin.pc) && b.plugin.pc.s === tool.w)) return toast(`Your ${WEAPON[tool.w].name.toLowerCase()} is already in your house.`);
+      if (!tool.w && blocksIn().length >= cfg.maxBlocks) return toast(`A house has at most ${cfg.maxBlocks} pieces.`);
+      B.ghost = { x, y: Math.min(GROUND - 10, y) }; // a see-through piece follows your finger; let go to drop it
+    } else if (kind === "move") {
+      if (B.drag) { const d = B.drag; if (Math.hypot(x - d.from[0], y - d.from[1]) > 6) d.moved = true;
+        M.Body.setPosition(d.body, { x: x + d.off[0], y: Math.min(GROUND - 10, y + d.off[1]) }); M.Body.setVelocity(d.body, { x: 0, y: 0 }); }
+      else if (B.ghost) { B.ghost.x = x; B.ghost.y = Math.min(GROUND - 10, y); }
+    } else if (kind === "up") {
+      if (B.drag) endDrag();
+      else if (B.ghost) { const gh = B.ghost; B.ghost = null; place(gh.x, gh.y); SND.play("hit-" + (tool.w ? "weapon" : tool.m)); }
     }
   }
   function drawBuild() {
     if (view !== "build" || !B) return;
-    g.setTransform(1, 0, 0, 1, 0, 0); g.save(); g.translate(VW / 2, H / 2); g.scale(BZ, BZ); g.translate(-BCX, -BCY);
+    g.setTransform(1, 0, 0, 1, 0, 0); g.save(); g.translate(VW / 2, H / 2); g.scale(B.z, B.z); g.translate(-B.cx, -B.cy);
     sky();
     const x0 = B.x0, x1 = B.x0 + cfg.plot.w, top = GROUND - cfg.plot.h;
     g.save(); g.strokeStyle = "rgba(29,43,37,.35)"; g.lineWidth = 3; g.setLineDash([10, 10]);
@@ -531,9 +571,14 @@
     B.bodies.forEach((b) => shadowOf(b.position.x, b.position.y + dims(b.plugin.pc).h / 2, dims(b.plugin.pc).w)); shadowOf(B.mon.position.x, B.mon.position.y + MON_R, MON_R * 2);
     B.bodies.forEach((b) => pieceArt(b.plugin.pc, b.position.x, b.position.y, b.angle, 1, outOfPlot(b) ? "out" : B.sel === b ? "sel" : ""));
     monArt(S.me, B.mon.position.x, B.mon.position.y, false, B.sel === B.mon ? "sel" : "");
+    if (B.ghost) { // the preview: see-through, with a line down to show where it will fall
+      const pc = tool.w ? { id: "ghost", m: "weapon", s: tool.w } : { id: "ghost", m: tool.m, s: tool.s }, h = dims(pc).h;
+      g.save(); g.strokeStyle = "rgba(29,43,37,.5)"; g.lineWidth = 2.5; g.setLineDash([6, 8]); g.beginPath(); g.moveTo(B.ghost.x, B.ghost.y + h / 2); g.lineTo(B.ghost.x, GROUND); g.stroke(); g.restore();
+      g.globalAlpha = 0.55; pieceArt(pc, B.ghost.x, B.ghost.y, tool.w ? 0 : tool.a, 1, "sel"); g.globalAlpha = 1;
+    }
     g.restore();
     const rub = B.bodies.filter((b) => isRubble(b.plugin.pc)).length;
-    const msg = B.bodies.some(outOfPlot) ? "Red pieces are off your plot: they won't be saved." : rub ? `${rub} chunks of rubble from a raid: tap one to throw it away (free)` : "Tap to drop a piece · drag to move it · tap a piece to turn or remove it";
+    const msg = B.bodies.some(outOfPlot) ? "Red pieces are off your plot: they won't be saved." : rub ? `${rub} chunks of rubble from a raid: tap one to throw it away (free)` : "Touch and drag to place a piece · drag a piece to move it · two fingers to zoom";
     if (B.msg !== msg) { B.msg = msg; hint(msg); }
   }
   async function saveHouse(btn) {
@@ -543,10 +588,41 @@
     btn.disabled = true;
     try {
       const d = await api("siege/house", { pieces, mon: { x: B.mon.position.x - B.x0, y: GROUND - B.mon.position.y } });
-      data.house = d.house; S.me.coins = d.coins; renderCoins(); coins();
+      data.house = d.house; S.me.coins = d.coins; renderCoins(); coins(); SND.play("win");
       toast((d.cost ? `House saved. ${d.cost} coins of new pieces.` : "House saved.") + (keep.length < B.bodies.length ? ` ${B.bodies.length - keep.length} off the plot left out.` : ""));
-      stopBuild(); startBuild();
+      const cam = { undo: [], z: B.z, cx: B.cx, cy: B.cy }; stopBuild(); startBuild(data.house, cam);
     } catch (e) { toast(e.message); btn.disabled = false; }
+  }
+
+  /* ---------- v96: first-time tips, one step at a time; the thing to tap pulses ---------- */
+  const TIPS = {
+    build: [[".sg-bar .mats", "Pick a material. Stone is strongest, glass breaks easily, wood is cheap."],
+      [".sg-bar .shapes", "Pick a shape: a block, plank, beam, triangle or log."],
+      [null, "Touch the field and drag: a see-through piece shows where it goes. Let go to drop it. Two fingers zoom and move the view."],
+      [".sg-bar .tools", "Tap a piece to turn it or remove it. Undo takes back your last change."],
+      [".sg-act .sg-go", "Happy with it? Save. You only pay for new pieces."]],
+    fight: [[null, "Drag on the field to aim. The yellow arrow shows where your shot goes."],
+      [".sg-shoot", "Hold FIRE. The power bar fills up and comes back down: let go at the power you want."],
+      [".sg-bar .ammo", "Tap here to load other ammo. The button next to it picks the weapon you fire from."],
+      [".sg-act .sg-go", "Out of ammo, or happy with the damage? Tap Finish to collect your loot."]],
+  };
+  const seenTips = () => { try { return JSON.parse(localStorage.getItem("siege.tips") || "{}"); } catch (e) { return {}; } };
+  function unfocus() { root.querySelectorAll(".sg-focus").forEach((el) => el.classList.remove("sg-focus")); }
+  function refocus() { const c = $q(".sg-coach"); if (c && c.dataset.sel) { const t = $q(c.dataset.sel); if (t) t.classList.add("sg-focus"); } }
+  function tips(kind) {
+    if (seenTips()[kind] || $q(".sg-coach")) return;
+    let i = 0; const card = mk("div", "sg-coach"); card.setAttribute("role", "dialog"); card.setAttribute("aria-label", "How to play");
+    const end = () => { unfocus(); card.remove(); localStorage.setItem("siege.tips", JSON.stringify({ ...seenTips(), [kind]: 1 })); };
+    const step = () => {
+      const [sel, text] = TIPS[kind][i]; card.dataset.sel = sel || ""; unfocus(); refocus();
+      const next = mk("button", "sg-btn small gold", i < TIPS[kind].length - 1 ? "Next" : "Got it"), skip = mk("button", "sg-skip", "Skip tips"), row = mk("div", "sg-crow");
+      next.type = skip.type = "button";
+      next.addEventListener("click", () => { SND.play("click"); if (++i < TIPS[kind].length) step(); else end(); });
+      skip.addEventListener("click", () => { SND.play("click"); end(); });
+      row.append(skip, next);
+      card.replaceChildren(mk("small", "", `Tip ${i + 1} of ${TIPS[kind].length}`), mk("p", "", text), row);
+    };
+    $q(".sg-body").appendChild(card); step();
   }
 
   /* ---------- raid mode ---------- */
@@ -572,7 +648,7 @@
     if (!t.house) return toast(`${p.name} hasn't built a house yet.`);
     await scene({ target: t.house, from: data.house, owner: t.owner, raider: S.me });
     Object.assign(R, { p, ammo: Object.keys(cfg.ammo).find((a) => data.inv[a] > 0) || null, left: { ...data.inv } });
-    fightHud(); raidBar();
+    fightHud(); raidBar(); tips("fight");
   }
   // v91: play a raid on my house again, shot for shot, on the houses as they stood
   async function playReplay(id) {
@@ -772,17 +848,35 @@
       g.strokeStyle = "#1d2b25"; g.lineWidth = 7; g.strokeText(txt, n.x, y); g.fillStyle = n.txt ? "#ff5a5f" : big ? "#ffd34d" : "#fff"; g.fillText(txt, n.x, y); });
     g.globalAlpha = 1;
   }
-  // the bar at the bottom: your weapons, ammo and the once-a-raid gadgets; Finish sits in the top bar
+  // v96: the bar at the bottom is two big buttons, your weapon and your ammo; each opens a chooser. Gadgets sit above FIRE, Finish in the top bar.
   function raidBar() {
     const bar = $q(".sg-bar"); bar.replaceChildren();
-    const guns = mk("div", "sg-group guns"), ammo = mk("div", "sg-group mats"), once = mk("div");
-    Object.keys(R.guns).filter((w) => WEAPON[w] && !WEAPON[w].once).forEach((w) => guns.appendChild(slot({ pic: picSprite("weapon", w), label: WEAPON[w].name.split(" ")[0], on: () => pickWeapon(w), pressed: R.weapon === w })));
-    Object.keys(cfg.ammo).forEach((a) => ammo.appendChild(slot({ pic: picAmmo(a), label: a === "zap" ? "ZAP" : AMMO[a].name.split(" ")[0], badge: `×${R.left[a] || 0}`, on: () => { R.ammo = a; raidBar(); }, pressed: R.ammo === a, off: !(R.left[a] > 0) })));
-    ["fan", "magnet"].filter((w) => R.guns[w]).forEach((w) => once.appendChild(slot({ pic: picSprite("weapon", w), label: w === "fan" ? "Fan" : "Magnet", badge: R.used.has(w) ? "used" : "1×", on: () => useOnce(w), off: R.used.has(w) || !!R.ball })));
-    bar.append(guns, ammo); $q(".sg-skills").replaceChildren(...once.children); // the once-a-raid gadgets sit above FIRE, like skills
+    const w = WEAPON[R.weapon] ? R.weapon : "sling", a = R.ammo;
+    bar.append(bigBtn("guns", picSprite("weapon", w), WEAPON[w].name, "Weapon ▴"),
+      bigBtn("ammo", a ? picAmmo(a) : null, a ? (a === "zap" ? "ZUPPER ZAP" : AMMO[a].name) : "No ammo", a ? `×${R.left[a] || 0} left ▴` : "Buy more in the shop"));
+    const once = mk("div");
+    ["fan", "magnet"].filter((g2) => R.guns[g2]).forEach((g2) => once.appendChild(slot({ pic: picSprite("weapon", g2), label: g2 === "fan" ? "Fan" : "Magnet", badge: R.used.has(g2) ? "used" : "1×", on: () => useOnce(g2), off: R.used.has(g2) || !!R.ball })));
+    $q(".sg-skills").replaceChildren(...once.children); // the once-a-raid gadgets sit above FIRE, like skills
     const fin = mk("button", "sg-go", R.shots.length ? "Finish" : "Give up"); fin.type = "button"; fin.addEventListener("click", () => { SND.play("click"); R.shots.length ? finish() : show("raid"); });
     $q(".sg-act").replaceChildren(fin);
-    fightHint();
+    renderPick(); fightHint(); refocus();
+  }
+  function bigBtn(kind, pic, name, sub) {
+    const b = mk("button", "sg-big " + kind); b.type = "button"; b.setAttribute("aria-expanded", String(R.pick === kind));
+    if (pic) b.appendChild(pic);
+    const t = mk("span"); t.append(mk("b", "", name), mk("small", "", sub)); b.appendChild(t);
+    b.addEventListener("click", () => { SND.play("click"); R.pick = R.pick === kind ? null : kind; raidBar(); });
+    return b;
+  }
+  // the chooser that pops up over the two buttons
+  function renderPick() {
+    let box = $q(".sg-pick");
+    if (!R.pick) { if (box) box.remove(); return; }
+    if (!box) { box = mk("div", "sg-pick"); $q(".sg-hud").appendChild(box); }
+    const row = mk("div", "sg-group");
+    if (R.pick === "guns") Object.keys(R.guns).filter((w) => WEAPON[w] && !WEAPON[w].once).forEach((w) => row.appendChild(slot({ pic: picSprite("weapon", w), label: WEAPON[w].name.split(" ")[0], on: () => { R.pick = null; pickWeapon(w); }, pressed: R.weapon === w })));
+    else Object.keys(cfg.ammo).filter((a) => R.left[a] > 0 || R.ammo === a).forEach((a) => row.appendChild(slot({ pic: picAmmo(a), label: a === "zap" ? "ZAP" : AMMO[a].name.split(" ")[0], badge: `×${R.left[a] || 0}`, on: () => { R.pick = null; R.ammo = a; raidBar(); }, pressed: R.ammo === a, off: !(R.left[a] > 0) })));
+    box.replaceChildren(mk("b", "", R.pick === "guns" ? "Fire from" : "Load · buy more in the shop"), row);
   }
   function fightHint() {
     if (!R || R.rec || R.done) return;
@@ -802,6 +896,7 @@
   const chargeP = (now) => { const t = ((now - R.charge.t0) / 1500) % 2; return t < 1 ? t : 2 - t; };
   function chargeStart() {
     if (!R || R.rec || R.done) return;
+    if (R.pick) { R.pick = null; raidBar(); }
     if (splittable()) return doSplit();
     if (R.ammo === "zap") return hint("Tap their house: lightning strikes there", true);
     if (!canFire()) return;
@@ -911,7 +1006,7 @@
   function onPointer(kind, e) {
     if (!root || root.hidden) return;
     const pt = toWorld(e);
-    if (view === "build") { if (B) buildPointer(kind, pt); return; }
+    if (view === "build") { if (B) buildPointer(kind, pt, e); return; }
     if (view !== "fight" || !R || R.done || R.rec) return;
     const ps = R.pointers;
     if (kind === "down") ps.set(e.pointerId, pt); else if (kind === "move" && ps.has(e.pointerId)) ps.set(e.pointerId, pt); else if (kind === "up") ps.delete(e.pointerId);
@@ -922,6 +1017,7 @@
     }
     if (kind === "up") { if (!ps.size) R.pinch = null; R.aiming = false; return; }
     const w = camInv(pt);
+    if (kind === "down" && R.pick) { R.pick = null; raidBar(); return; } // a tap outside the chooser closes it
     if (kind === "down") {
       if (splittable()) return doSplit();
       if (R.ammo === "zap" && R.left.zap > 0 && !R.ball && w[0] > R.TX - 40 && R.shots.length < cfg.shots) { record({ w: "sling", ammo: "zap", x: Math.round(w[0]), s: R.step }); return; }
@@ -939,7 +1035,7 @@
       if (b.label === "block" && !R.broken.has(p.pc.id) && (Math.hypot(b.position.x - p.x0, b.position.y - p.y0) > 66 || da > 0.9)) down.add(p.pc.id); });
     // where everything ended up: their house stays like this
     const end = R.blocks.filter((b) => !R.broken.has(b.plugin.pc.id)).map((b) => ({ id: b.plugin.pc.id, x: +(b.position.x - R.TX).toFixed(1), y: +(GROUND - b.position.y).toFixed(1), a: +b.angle.toFixed(4) }));
-    const raid = R; $q(".sg-bar").replaceChildren(); $q(".sg-act").replaceChildren(); $q(".sg-hud").hidden = true; hint("Counting the damage…");
+    const raid = R; R.pick = null; renderPick(); $q(".sg-bar").replaceChildren(); $q(".sg-act").replaceChildren(); $q(".sg-hud").hidden = true; hint("Counting the damage…");
     try {
       const d = await api("siege/raid", { to: raid.p.id, shots: raid.shots, broken: [...raid.broken], down: [...down], hit: raid.monHit, end,
         endMon: { x: raid.mon.position.x - raid.TX, y: GROUND - raid.mon.position.y } });

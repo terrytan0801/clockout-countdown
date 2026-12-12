@@ -1313,6 +1313,29 @@ body.calm .fsprop span{animation:none}
 .rk-rows li span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .rk-rows li b{font:700 13px/1.2 var(--f-mono);text-align:right;white-space:nowrap}
 .rk-none{margin:0;color:var(--muted);font-size:13.5px}
+
+/* v96: the main views live in a bar at the bottom, in thumb reach: Board, Chat, Days, coins, Home, Siege */
+body.bnav{padding-bottom:calc(86px + env(safe-area-inset-bottom,0px))}
+#segRow{position:fixed;left:0;right:0;bottom:0;z-index:15;display:grid;grid-template-columns:3fr 1fr 1fr 1fr;align-items:stretch;gap:0;
+  padding:4px max(6px,calc((100vw - 640px) / 2)) max(6px,env(safe-area-inset-bottom,0px));background:var(--card);border-top:1.5px solid var(--line);box-shadow:0 -6px 18px rgba(0,0,0,.08)}
+#segRow[hidden]{display:none}
+#segRow .seg{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0;background:none;border:0;border-radius:0;padding:0;max-width:none}
+#segRow .seg button,#segRow .homebtn,#segRow .coinbtn{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;min-height:56px;margin:0;padding:6px 2px;border:0;border-radius:14px;
+  background:none;color:var(--muted);box-shadow:none;font:700 10.5px/1 var(--f-mono);letter-spacing:.05em;text-transform:uppercase;width:auto;cursor:pointer;position:relative}
+#segRow .bn-ic,#segRow .homebtn svg,#segRow .coinbtn .mc{width:24px;height:24px;flex:none}
+#segRow .homebtn span,#segRow .homebtn:not(.siegebtn) span{display:block}
+#segRow .seg button[aria-selected="true"],#segRow .homebtn[aria-pressed="true"]{color:var(--ink);background:var(--track);box-shadow:none}
+#segRow .coinbtn{color:#8a5d00}
+#segRow .coinbtn b{font:800 11px/1 var(--f-mono);letter-spacing:0}
+#segRow .unread{position:absolute;top:6px;right:calc(50% - 18px)}
+body.bnav .toast{bottom:calc(max(18px,env(safe-area-inset-bottom,0px) + 12px) + 70px)}
+html.dev body.bnav .devpill{bottom:calc(max(10px,env(safe-area-inset-bottom,0px)) + 70px)}
+body.bnav[data-view=chat] .chat{height:calc(100dvh - var(--chat-top,200px) - 12px - 76px - env(safe-area-inset-bottom,0px))}
+/* v96: the how-it-works lines fold away */
+.foot .howto summary{cursor:pointer;font-weight:700;color:var(--ink);padding:6px 0;list-style:none}
+.foot .howto summary::before{content:"? ";display:inline-grid;place-items:center;width:20px;height:20px;margin-right:6px;border-radius:50%;border:1.5px solid currentColor;font-size:12px;line-height:1}
+.foot .howto summary::-webkit-details-marker{display:none}
+.foot .howto span{display:block;margin-top:3px}
 </style>
 </head>
 <body class="booting">
@@ -1354,16 +1377,16 @@ body.calm .fsprop span{animation:none}
 
     <div class="segrow" id="segRow" hidden data-html2canvas-ignore>
     <div class="seg" id="seg" role="tablist" aria-label="View">
-      <button id="tabBoard" role="tab" type="button" aria-selected="true">Board</button>
-      <button id="tabChat" role="tab" type="button" aria-selected="false">Chat<span class="unread" id="unread" hidden></span></button>
-      <button id="tabDays" role="tab" type="button" aria-selected="false">Days<span class="unread" id="daysDot" hidden></span></button>
+      <button id="tabBoard" role="tab" type="button" aria-selected="true"><svg class="bn-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/></svg><span>Board</span></button>
+      <button id="tabChat" role="tab" type="button" aria-selected="false"><svg class="bn-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v11H10l-6 4z"/></svg><span>Chat</span><span class="unread" id="unread" hidden></span></button>
+      <button id="tabDays" role="tab" type="button" aria-selected="false"><svg class="bn-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg><span>Days</span><span class="unread" id="daysDot" hidden></span></button>
     </div>
     <button class="coinbtn" id="coinBtn" type="button" aria-label="Monster coins"><svg class="mc" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="9" fill="#f2c94c" stroke="#b07d12" stroke-width="2"/><path d="M6 14V6.5l4 5 4-5V14" fill="none" stroke="#8a5d00" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/></svg><b id="coinAmt">0</b></button>
     <button class="homebtn" id="homeBtn" type="button" aria-pressed="false">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 20V11Q3 4 12 4Q21 4 21 11V20Z" fill="currentColor" opacity=".22"/><path d="M3 20V11Q3 4 12 4Q21 4 21 11V20H15V15Q15 12.5 12 12.5Q9 12.5 9 15V20Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>
       <span>Home</span>
     </button>
-    <button class="homebtn siegebtn" id="siegeBtn" type="button" aria-label="Siege: build a house and raid your friends" title="Siege"><span aria-hidden="true">⚔️</span></button>
+    <button class="homebtn siegebtn" id="siegeBtn" type="button" aria-label="Siege: build a house and raid your friends"><svg class="bn-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 17.5 3 6V3h3l11.5 11.5M13 19l6-6M16 16l4 4M19 21l2-2M14.5 6.5 18 3h3v3l-3.5 3.5M5 14l4 4M7 17l-3 3M3 19l2 2"/></svg><span>Siege</span></button>
     </div>
 
     <div class="banner" id="banner" hidden data-html2canvas-ignore>
@@ -1554,11 +1577,13 @@ body.calm .fsprop span{animation:none}
   </section>
 
   <div class="foot">
+    <details class="howto"><summary>How it works</summary>
     <span>Progress bar starts at 9:00 am · Singapore / Malaysia time · Weekends and public holidays off.</span>
     <span>Staying late? Tap <b>+ OT</b> on your card, then <b>Clock out</b> when you finally leave.</span>
     <span>Tap <b>⚡ Zap</b> on a cave-mate to buzz their phone. Once every 10 minutes per person.</span>
     <span>Twice a day, at random times, everyone's phone rings. Film 2 to 4 seconds of what you're doing; it all lands in <b>Days</b>.</span>
-    <span>v95.0</span>
+    </details>
+    <span>v96.0</span>
   </div>
 </div>
 
@@ -2100,7 +2125,7 @@ function renderChrome(){
   }else chip.textContent="Log in";}
   $("caveBtn").hidden=!inCave;
   if(inCave) $("caveBtnText").textContent=`Cave · ${S.cave.members.length}`;
-  $("segRow").hidden=!inCave;
+  $("segRow").hidden=!inCave;document.body.classList.toggle("bnav",!!inCave); // v96: the bottom bar
   renderCoins();
   $("homeBtn").setAttribute("aria-pressed",String(view==="home"));
   $("homeView").hidden=!inCave||view!=="home";
@@ -5514,9 +5539,15 @@ $("shareVid").addEventListener("click",async()=>{
 // Each entry: version, when it went out (Singapore time), what changed, and an optional short comic.
 // Add new updates at the top. Your monster hops in the News button until the newest one has been opened.
 const NEWS=[
+  {id:"v96-ui",v:"v96.0",at:"2026-12-12T12:00",title:"Easier to get around",changes:[
+    "Board, Chat, Days, coins, Home and Siege now sit in a bar at the bottom of the screen, in reach of your thumb. The how-it-works lines at the bottom fold away under ? How it works.",
+    "Siege: first-time tips walk you through building and your first raid (❓ How to play on the Siege title screen shows them again). In a raid, two big buttons pick your weapon and your ammo. Building starts zoomed in on your house: drag to see a see-through piece before you drop it, two fingers zoom and move the view, and Undo takes back a change.",
+    "Fixed: pinned notes on the Board no longer fade in and out."],panels:[
+    {art:"smooth",title:"Bottom bar",text:"Everything you tap a lot is now at the bottom, under your thumb."},
+    {art:"together",title:"Siege tips",text:"New to Siege? It shows you how, one step at a time. Building has Undo now."}]},
   {id:"v95-siege",v:"v90.0–95.0",at:"2026-12-09T12:00",title:"Siege: build a house, raid your friends",changes:[
     "New: Siege plays like a real artillery game. Drag to aim (the angle shows on a dial), hold the big FIRE button to charge the power and let go to shoot. The camera chases your shot, hits shake the screen with sparks and damage numbers, and there's sound and a battle tune (🔊 to turn it off).",
-    "Tap ⚔️ next to Home. Build your house with real gravity: drop wood, stone and glass blocks, planks, beams, triangles and logs anywhere on your plot, drag them, turn them, stack them up to 80 pieces. If it wobbles, it falls. Your first one is a free little hut.",
+    "Tap ⚔️ Siege. Build your house with real gravity: drop wood, stone and glass blocks, planks, beams, triangles and logs anywhere on your plot, drag them, turn them, stack them up to 80 pieces. If it wobbles, it falls. Your first one is a free little hut.",
     "Raid a cave-mate's house from the weapons in your own house: a free slingshot, and in the shop a cannon, mortar, ballista, rocket launcher, giant fan and magnet. Place them anywhere in your house; pick one for each shot.",
     "Ammo is shared and bought: stones, iron balls, bombs, fire pots (wood burns away), cluster shots (tap to split) and ZUPPER ZAP (tap their house and lightning strikes from the sky). Fire as long as your ammo lasts. Every piece you knock down loots coins (never more than 10% of theirs). Once a day each.",
     "A raid leaves a house exactly as it fell, with rubble everywhere, until the owner taps the rubble away (free) and rebuilds.",
