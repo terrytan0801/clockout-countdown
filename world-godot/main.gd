@@ -1735,8 +1735,8 @@ func _make_hud() -> void:
 	root.set_anchors_preset(Control.PRESET_FULL_RECT)
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	ui.add_child(root)
-	var back := _btn("BACK", Color("#ffd34d"), 26)
-	_place(root, back, Control.PRESET_TOP_LEFT, Vector2(18, 18), Vector2(120, 64))
+	var back := _btn("2D HOME", Color("#ffd34d"), 20) # the Home tab opens this world; this goes to the old 2D home
+	_place(root, back, Control.PRESET_TOP_LEFT, Vector2(18, 18), Vector2(132, 64))
 	back.pressed.connect(_close)
 	_place(root, _text("CAVE WORLD · FIRST LOOK", 30), Control.PRESET_CENTER_TOP, Vector2(-220, 16), Vector2(440, 40))
 	_place(root, _text("NOTHING IS SAVED YET", 20, Color("#ffd34d")), Control.PRESET_CENTER_TOP, Vector2(-220, 52), Vector2(440, 30))

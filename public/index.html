@@ -1656,7 +1656,7 @@ body.bnav[data-view]:not([data-view="board"]) header .htext{padding-right:104px}
     <span>Tap <b>⚡ Zap</b> on a cave-mate to buzz their phone. Once every 10 minutes per person.</span>
     <span>Twice a day, at random times, everyone's phone rings. Film 2 to 4 seconds of what you're doing; it all lands in <b>Days</b>.</span>
     </details>
-    <span>v1.3</span>
+    <span>v1.4</span>
   </div>
 </div>
 
@@ -2534,7 +2534,7 @@ $("chatInput").addEventListener("input",()=>{const was=chatDelay();lastTyped=clo
 $("tabBoard").addEventListener("click",()=>setView("board"));
 $("tabChat").addEventListener("click",()=>setView("chat"));
 $("tabDays").addEventListener("click",()=>setView("days"));
-$("homeBtn").addEventListener("click",()=>setView(view==="home"?"board":"home"));
+$("homeBtn").addEventListener("click",()=>{if(view==="home") setView("board");else{setView("home");openWorld3D();}});
 const readKey=()=>`clockout.read.${S.cave.id}`;
 function markRead(){
   if(!S||!S.cave) return;
@@ -3595,11 +3595,14 @@ function renderRanks(d){
 }
 $("rankBtn").addEventListener("click",openRanks);
 // v1.1: the 3D Cave World first look (Godot, world-godot/) opens full screen over the app; its BACK posts caveWorld:"close"
-$("worldBtn").addEventListener("click",()=>{
+// v1.4: the Home tab opens it straight away; its BACK lands on the 2D home, which stays as it was
+function openWorld3D(){
+  if(document.querySelector(".w3d-frame")) return;
   const f=document.createElement("iframe");f.className="w3d-frame";f.title="Cave World, 3D first look";f.allow="autoplay";f.src="/world-godot/index.html";
   const onMsg=(e)=>{if(e.origin===location.origin&&e.source===f.contentWindow&&e.data&&e.data.caveWorld==="close"){removeEventListener("message",onMsg);f.remove();}};
   addEventListener("message",onMsg);document.body.appendChild(f);
-});
+}
+$("worldBtn").addEventListener("click",openWorld3D);
 $("rankClose").addEventListener("click",()=>{$("rankSheet").hidden=true;});
 
 /* ================= the village (v50): buildings the cave pays for together ================= */
@@ -5625,14 +5628,15 @@ $("shareVid").addEventListener("click",async()=>{
 // Each entry: version, when it went out (Singapore time), what changed, and an optional short comic.
 // Add new updates at the top. Your monster hops in the News button until the newest one has been opened.
 const NEWS=[
-  {id:"v1.1-world",v:"v1.1–1.3",at:"2026-12-21T23:00",title:"Cave World, a first look in 3D",changes:[
+  {id:"v1.1-world",v:"v1.1–1.4",at:"2026-12-21T23:00",title:"Cave World, a first look in 3D",changes:[
     "Home has a new 🌍 3D button: the whole cave as a floating block island, everyone's house on their own plot around the station, and a train going round.",
     "Tap your plot to stack wood, stone or glass. FIRE lobs a cannonball at a neighbour, and blocks fly.",
     "The sky follows Singapore time, and monsters type at their desks until they clock out. Nothing is saved yet: say what you think.",
     "Now much bigger: a city in the middle (station, cinema, travel agency, weather tower), plots scattered through the suburbs, the farm and harbour out in the countryside. Buildings your cave hasn't built yet show as blueprints.",
     "Every house looks different. Shells leave craters that grass fills back in.",
     "Now you aim by hand: FIRE puts you behind the cannon, drag to turn and raise it, hold FIRE to charge, and watch the wind. The city is full of offices, a mall, hospital, school, park, hawker centre and cars, and all of it can be blown up.",
-    "Build with slabs, stairs, fences, windows, doors and furniture, and try the four looks (LOOK button)."],panels:[
+    "Build with slabs, stairs, fences, windows, doors and furniture, and try the four looks (LOOK button).",
+    "The Home tab now opens the 3D world. 2D HOME, top left, takes you to the old home."],panels:[
     {art:"village",title:"3D world",text:"A first look at the cave as one block island."}]},
   {id:"v101-playful",v:"v1.0",at:"2026-12-21T17:00",title:"A more playful look",changes:[
     "Chunky buttons that squash when you tap them, and cards with a bold outline.",
