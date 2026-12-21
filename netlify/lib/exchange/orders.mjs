@@ -29,7 +29,7 @@ const holdingOf = async (q, cid, pid) => {
 };
 
 // Ends an order (FILLED, CANCELLED, EXPIRED) and gives back whatever its reservation still holds.
-async function finish(q, o, status, reason = null) {
+export async function finish(q, o, status, reason = null) {
   const [r] = await q("SELECT * FROM reservations WHERE order_id = $1 FOR UPDATE", [o.id]);
   if (r && r.status === "ACTIVE") {
     if (r.remaining) {

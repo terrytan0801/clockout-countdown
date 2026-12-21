@@ -6,9 +6,11 @@ import { find } from "./companies.mjs";
 export async function holdings(q, me) {
   const rows = await q(`SELECT c.symbol, c.name, h.qty, h.reserved, lt.price AS last_price,
       (SELECT sum(t.value + t.fee_buyer)::bigint FROM trades t WHERE t.company_id = c.id AND t.buyer_id = $1) AS bought_value,
-      (SELECT sum(t.qty)::bigint FROM trades t WHERE t.company_id = c.id AND t.buyer_id = $1) AS bought_qty
+      (SELECT sum(t.qty * (SELECT coalesce(round(exp(sum(ln((a.params->>'ratio')::numeric)))), 1) FROM corporate_actions a
+         WHERE a.company_id = c.id AND a.kind = 'SPLIT' AND a.status = 'DONE' AND a.effective_at > t.created_at))::bigint
+       FROM trades t WHERE t.company_id = c.id AND t.buyer_id = $1) AS bought_qty -- in today's shares, after any splits
     FROM share_holdings h JOIN companies c ON c.id = h.company_id
-    LEFT JOIN LATERAL (SELECT price FROM trades t WHERE t.company_id = c.id ORDER BY t.id DESC LIMIT 1) lt ON true
+    LEFT JOIN LATERAL (SELECT k.close AS price FROM candles k WHERE k.company_id = c.id AND k.span = '1m' ORDER BY k.bucket_start DESC LIMIT 1) lt ON true
     WHERE h.holder_type = 'PLAYER' AND h.holder_id = $1 AND h.qty > 0 ORDER BY c.symbol`, [me.id]);
   return { items: rows.map((r) => ({ symbol: r.symbol, name: r.name, qty: r.qty, reserved: r.reserved, lastPrice: r.last_price ?? null,
     value: r.last_price == null ? null : r.last_price * r.qty, avgCost: r.bought_qty ? Math.round(r.bought_value / r.bought_qty) : null })) };

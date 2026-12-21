@@ -12,9 +12,10 @@ export const bumpCandles = (q, companyId, price, qty) => q(
 // Start of today (midnight Singapore time) as a JS ms time.
 export const sgDayStart = (nowMs) => (Math.floor((nowMs / 1000 + 28800) / 86400) * 86400 - 28800) * 1000;
 
-// Per company: last trade, today's 1d candle and the close of the day before. Prices only from real trades.
+// Per company: the last price (the newest 1-minute candle, which a stock split divides), today's 1d candle and the close of
+// the day before. Candles are written only by real trades, so prices only come from real trades.
 const STATS = `
-  LEFT JOIN LATERAL (SELECT price, created_at FROM trades t WHERE t.company_id = c.id ORDER BY t.id DESC LIMIT 1) lt ON true
+  LEFT JOIN LATERAL (SELECT k.close AS price, k.bucket_start AS created_at FROM candles k WHERE k.company_id = c.id AND k.span = '1m' ORDER BY k.bucket_start DESC LIMIT 1) lt ON true
   LEFT JOIN candles d ON d.company_id = c.id AND d.span = '1d' AND d.bucket_start = to_timestamp($1::float8 / 1000)
   LEFT JOIN LATERAL (SELECT close FROM candles p WHERE p.company_id = c.id AND p.span = '1d' AND p.bucket_start < to_timestamp($1::float8 / 1000)
     ORDER BY p.bucket_start DESC LIMIT 1) pc ON true`;

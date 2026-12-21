@@ -50,8 +50,10 @@ transfer instead of starting another.
 | `POST /api/exchange/company/:id/submit` | | `{ company }` (submitted, waiting for approval) | founder |
 | `POST /api/exchange/company/:id/ipo` *key* | | `{ company }` (now IPO; shares issued) | founder, APPROVED only |
 | `POST /api/exchange/company/:id/ipo/buy` *key* | `{ qty }` | `{ trade, cash, holding }` | any player while IPO is open |
-| `GET /api/exchange/company/:id/financials` | `?period=day|week|month` | `{ cash, ipoProceeds, dividendsPaid, revenue, expenses, profit, lines }` from the coin ledger | anyone |
-| `POST /api/exchange/company/:id/dividend` *key* | `{ perShare }` | `{ dividend }` | founder, LISTED, cash must cover it |
+| `GET /api/exchange/company/:id/financials` | `?period=day|week|month|all` | `{ cash, ipoProceeds, dividendsPaid, revenue, expenses, profit, dividends }` from the coin ledger (no income yet: revenue, expenses, profit are 0) | anyone |
+| `POST /api/exchange/company/:id/dividend` *key* | `{ perShare }` | `{ dividend: { perShare, shares, total, holders }, cash }` | founder, LISTED, cash must cover it |
+| `POST /api/exchange/company/:id/split` | `{ ratio: 2|3|4|5|10 }` | `{ action }` (REQUESTED; the admin decides) | founder, LISTED, one request at a time |
+| `GET /api/exchange/company/mine` | | `{ company }` (the founder's newest company, with `cash`, `treasuryShares` and its last 10 `actions`), or `{ company: null }` | any player |
 
 `:id` is the company id or its symbol.
 
@@ -92,7 +94,10 @@ All need `x-admin-key`.
 |---|---|---|
 | `GET /api/admin/exchange/companies` | `?status=PENDING` | `{ items: [companies with founder names] }` |
 | `POST /api/admin/exchange/company/approve` | `{ id, approve: true|false, note? }` | `{ company }` (APPROVED or REJECTED) |
-| `POST /api/admin/exchange/company/suspend` | `{ id, suspend: true|false, note }` | `{ company }` (SUSPENDED or LISTED again) |
+| `POST /api/admin/exchange/company/suspend` | `{ id, suspend: true|false, note }` | `{ company, action }` (SUSPENDED or LISTED again) |
+| `POST /api/admin/exchange/company/delist` | `{ id, note }` | `{ company, action, cancelledOrders }` (DELISTED; can't be undone) |
+| `GET /api/admin/exchange/actions` | `?status=REQUESTED` (default) | `{ items: [requests with symbol, name, requester] }` |
+| `POST /api/admin/exchange/action/approve` | `{ id, approve: true|false, note? }` | `{ action, cancelledOrders? }` (a split is carried out on approval) |
 | `POST /api/admin/exchange/player/freeze` | `{ pid, frozen: true|false, note }` | `{ player }` |
 | `GET /api/admin/exchange/settings` / `POST` | `{ feeBuyerBps?, feeSellerBps?, minFee?, minOrderValue?, orderTtlHours?, maxOrdersPerMinute? }` | `{ settings }` |
 | `GET /api/admin/exchange/audit` | `?target=company:<id>|player:<pid>`, paging | `{ items: [audit lines], next }` |

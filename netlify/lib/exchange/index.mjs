@@ -12,6 +12,8 @@ import * as orders from "./orders.mjs";
 import * as market from "./market.mjs";
 import * as portfolio from "./portfolio.mjs";
 import * as wallet from "./wallet.mjs";
+import * as dividends from "./dividends.mjs";
+import * as corp from "./corporate-actions.mjs";
 
 export function makeExchange({ db: raw, now = () => Date.now(), game = null }) {
   // Two transactions that lock the same wallets in a different order can deadlock; Postgres stops one of them,
@@ -63,7 +65,11 @@ export function makeExchange({ db: raw, now = () => Date.now(), game = null }) {
     return answer(async () => {
       const [a, id, b, c] = route.split("/");
       if (a === "company") {
-        if (id === "mine" && method === "GET") return run((q) => companies.mine(q, me));
+        if (id === "mine" && method === "GET") return run(async (q) => {
+          const r = await companies.mine(q, me);
+          if (r.company) r.company.actions = await corp.mineFor(q, r.company.id);
+          return r;
+        });
         if (id === "create" && method === "POST") return once(me.id, route, body, (q) => companies.create(q, me, body));
         if (id === "list" && method === "GET") {
           await db.tx((q) => ipo.closeDue(q, now()));
@@ -72,6 +78,9 @@ export function makeExchange({ db: raw, now = () => Date.now(), game = null }) {
         if (id && !b && method === "GET") return run((q) => companies.get(q, me, id));
         if (id && b === "edit" && method === "POST") return run((q) => companies.edit(q, me, id, body));
         if (id && b === "submit" && method === "POST") return run((q) => companies.submit(q, me, id));
+        if (id && b === "dividend" && method === "POST") return once(me.id, route, body, (q) => dividends.declare(q, me, id, body));
+        if (id && b === "financials" && method === "GET") return run((q) => dividends.financials(q, id, query));
+        if (id && b === "split" && method === "POST") return run((q) => corp.requestSplit(q, me, id, body));
         if (id && b === "ipo" && !c && method === "POST") return run((q) => ipo.start(q, me, id, now()));
         if (id && b === "ipo" && c === "buy" && method === "POST") {
           await db.tx((q) => ipo.closeDue(q, now()));
@@ -115,6 +124,10 @@ export function makeExchange({ db: raw, now = () => Date.now(), game = null }) {
     return answer(async () => {
       if (route === "companies" && method === "GET") return run((q) => companies.adminList(q, query));
       if (route === "company/approve" && method === "POST") return run((q) => companies.approve(q, body));
+      if (route === "company/suspend" && method === "POST") return run((q) => corp.suspend(q, body));
+      if (route === "company/delist" && method === "POST") return run((q) => corp.delist(q, body));
+      if (route === "actions" && method === "GET") return run((q) => corp.adminActions(q, query));
+      if (route === "action/approve" && method === "POST") return run((q) => corp.decide(q, body));
       fail(404, "No such exchange route.");
     });
   }

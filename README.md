@@ -1,4 +1,4 @@
-# Clock-out Countdown · v97.0
+# Clock-out Countdown · v98.0
 
 A phone app (PWA) where friends live together in a **cave** and count down to clock-out.
 
@@ -289,6 +289,8 @@ All the numbers are in `COINS` and `SHOP` at the top of `netlify/lib/handler.mjs
 **v96.** Friendlier screens (Terry: all the UI could be better). The main views (Board, Chat, Days, coins, Home, Siege) moved into a fixed bar at the bottom with icons (`body.bnav`, `#segRow`); the page leaves room for it and Chat's height takes it into account. The how-it-works lines at the bottom fold into a `<details>` ("? How it works"). Pinned notes faded in and out because the monster music-note animation used the bare class `.note`; `monsters.css` now scopes it to `svg .note`. Siege: first-time tips per mode (`siege.tips` in localStorage; the title screen's How to play clears it), with a pulsing outline on the button each tip talks about; in a raid the long item bar became two big buttons (weapon, ammo) that open a chooser listing only what you own; building starts zoomed to fit the house, shows a see-through ghost while you drag before dropping the piece, zooms and pans with two fingers or the wheel, and has Undo (up to 30 steps, rebuilt from saved snapshots). Raids and saved houses are unchanged on the server.
 
 **v97.** Tapping a village metro station no longer moves the page. The open card holds the page still by fixing `body` at its scroll position (`vLock`) instead of only hiding overflow, which let phones jump, and picking a station only moves the `.sel` highlight instead of redrawing the whole map (so the button you tapped stays in place). Closing the card puts the page back exactly where it was.
+
+**v98.** Cave Exchange phase 5 (on the dev site only; production keeps the exchange off). Companies have no income yet (Terry's call), so their cash is what the IPO raised. In My company a founder sees the company's money (from its own ledger), pays a dividend (whole coins a share, to every player holding shares, only from the company's cash, asking for a second tap) and asks for a 2/3/4/5/10-for-1 stock split. The admin page approves or rejects splits and pauses, resumes or delists trading companies. A split cancels open orders, multiplies every holding and divides the company's candles, so the price divides and the company's value stays the same. Code: `netlify/lib/exchange/dividends.mjs` and `corporate-actions.mjs`; test `db/test/exchange-company.test.mjs`.
 
 **Fluff's Cloud Shield (v50).** Fluff's power is now Cloud Shield (it keeps the weather too): zaps take 20% less of a Fluff's coins at Lv1, 40% less at Lv2, and at Lv3 the first grab of each day is blocked entirely.
 

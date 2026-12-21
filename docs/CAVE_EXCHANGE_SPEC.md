@@ -190,16 +190,29 @@ All of it comes from `trades` and `candles`:
 
 - **Company cash** (`company_accounts`): IPO proceeds in; dividends out. No one can withdraw it to themselves.
 - **Revenue, expenses, profit:** reports are sums of the company's coin ledger entries by kind and period, so
-  every number traces to a transaction. Owners can't type in profits. **DECISION:** where company revenue comes
-  from. Today a company has no way to earn coins after its IPO; options include a share of village or shop
-  activity tied to its industry, or players paying companies for in-game services. Until that's decided,
-  companies only hold IPO cash.
+  every number traces to a transaction. Owners can't type in profits. Decided by Terry, 21 Dec 2026: **no company
+  income for now**. A company's cash is what its IPO raised, so revenue, expenses and profit are 0 and nothing in
+  phase 5 creates coins. Income (for example players buying a company's product) can come later.
+  `GET company/:id/financials?period=day|week|month|all` reports cash, IPO proceeds, dividends paid and the last
+  10 dividends.
 - **Debt:** no lending in the first version, so no debt.
-- **Dividends:** the founder declares a whole-coin amount per share. It is paid at once, in one transaction, to
-  every player holding shares at that moment (the treasury gets nothing), and only if company cash covers
-  `per share × player-held shares`.
-- **Buybacks, new shares, splits, suspension, delisting, bankruptcy:** requested by the founder (or the admin)
-  as `corporate_actions` and carried out only after admin approval. Later phase.
+- **Dividends:** the founder declares a whole-coin amount per share (LISTED companies only). It is paid at once,
+  in one transaction under the book lock (so no trade moves shares meanwhile), to every player holding shares at
+  that moment, reserved shares included (the treasury gets nothing), and only if company cash covers
+  `per share × player-held shares`. Ledger: `dividend_out` on the company, `dividend_in` per holder. The screen asks
+  for a second tap before paying.
+- **Corporate actions** (chosen by Terry, 21 Dec 2026), each a `corporate_actions` row and an audit line:
+  - **Pause / resume** (admin): LISTED ⇄ SUSPENDED. Open orders stay in the book and can be cancelled; nothing
+    matches and no dividends are paid while paused.
+  - **Delist** (admin, cannot be undone): every open order is cancelled and released, the company leaves the
+    market, its shares stay with their holders and its cash stays in its account.
+  - **Stock split** (the founder asks, the admin approves): 2, 3, 4, 5 or 10 for 1. On approval, in one
+    transaction: all open orders are cancelled, every holding (players and treasury) and the issued, authorized,
+    founder and public share counts are multiplied (share ledger kind `split`, so the supply check still holds),
+    and the company's candles are divided by the ratio. The last price is the newest 1-minute candle's close, so
+    it divides too and the company's market value stays the same; average costs are shown in today's shares.
+    One request waits at a time.
+  - Buybacks, new shares and bankruptcy: later.
 
 ## 8. Wallet (custody bridge)
 
@@ -253,7 +266,7 @@ Following the brief's phases (Terry's B1–B8 in brackets):
 | 2 Company and IPO [B4] | Create, validate, approve, IPO, allotment | Built (`netlify/lib/exchange/`), tested on PGlite (`db/test/exchange-ipo.test.mjs`); not wired into `/api` until there is a database |
 | 3 Trading engine [B5] | Orders, matching, partial fills, reservations, cancel, fees | Built (`orders.mjs`), tested on PGlite (`db/test/exchange-trading.test.mjs`); not wired into `/api` yet |
 | 4 Portfolio and UI [B6] | The Exchange screen | Built: Exchange station on the village metro map (Market Line), full-screen view `public/exchange/` (Market, stock details with chart, order book, trading, Portfolio with deposit and move to wallet, My company, History), admin approval panel; wallet bridge in `wallet.mjs`. Shown only when the server has a database (`S.cex`); tried locally with `CEX=1 SEED=1` |
-| 5 Company management | Reports, dividends, corporate actions | Next |
+| 5 Company management | Reports, dividends, corporate actions | Built (`dividends.mjs`, `corporate-actions.mjs`), tested on PGlite (`db/test/exchange-company.test.mjs`); My company screen and admin page controls; buybacks, new shares and bankruptcy left for later |
 | 6 Security and deployment [B7–B8] | Concurrency, security, load and regression tests; dev database, then production with Terry's go-ahead | |
 
 ## 13. Decisions for Terry
@@ -262,7 +275,7 @@ Following the brief's phases (Terry's B1–B8 in brackets):
    (Neon) is the closest fit. Needed before code runs on a deploy (phase 2 can be built and tested locally first).
 2. **Entry point:** a Home row button or a village metro station.
 3. ~~IPO allotment~~ **Decided 19 Nov 2026: first come, first served for 24 hours.**
-4. **Company revenue:** where a company's coins come from after its IPO (phase 5).
+4. ~~Company revenue~~ **Decided 21 Dec 2026: no income for now** (cash = what the IPO raised).
 5. **Deleting an account that still has exchange cash or shares.** Today deleting an account removes its game
    records; exchange cash would be stranded. Options: refuse deletion until the exchange is emptied (a small
    check added to the existing delete route), or move exchange cash back first and give shares to the treasury.

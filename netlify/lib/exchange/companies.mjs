@@ -84,7 +84,7 @@ export async function submit(q, me, id) {
   return { company: view(n) };
 }
 
-const LAST = `LEFT JOIN LATERAL (SELECT price, created_at FROM trades t WHERE t.company_id = c.id ORDER BY t.id DESC LIMIT 1) lt ON true`;
+const LAST = `LEFT JOIN LATERAL (SELECT k.close AS price, k.bucket_start AS created_at FROM candles k WHERE k.company_id = c.id AND k.span = '1m' ORDER BY k.bucket_start DESC LIMIT 1) lt ON true`;
 const withLast = (c) => ({ ...view(c), lastPrice: c.last_price ?? null, lastTradeAt: c.last_at ?? null,
   marketValue: c.last_price == null ? null : c.last_price * c.issued_shares });
 

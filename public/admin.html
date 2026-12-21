@@ -248,6 +248,10 @@ tbody tr:hover{background:var(--bg)}
     <section class="panel" aria-labelledby="cexTitle" id="cexPanel" hidden>
       <div class="panel-head"><h2 id="cexTitle">Exchange: companies to approve</h2></div>
       <ul class="log" id="cexList"></ul>
+      <div class="panel-head"><h2>Exchange: requests (stock splits)</h2></div>
+      <ul class="log" id="cexActs"></ul>
+      <div class="panel-head"><h2>Exchange: trading companies</h2></div>
+      <ul class="log" id="cexLive"></ul>
     </section>
   </main>
 </div>
@@ -342,28 +346,36 @@ async function loadCartoonComments(){
 }
 // v82: companies waiting for the admin's approval. Hidden while the exchange isn't running (503).
 async function loadCex(){
-  const r=await fetch("/api/admin/exchange/companies",{headers:{"x-admin-key":key},cache:"no-store"}).catch(()=>null);
-  if(!r||!r.ok){$("cexPanel").hidden=true;return;}
-  const d=await r.json(), ul=$("cexList");
-  $("cexPanel").hidden=false;ul.replaceChildren();
-  if(!d.items.length){const li=document.createElement("li");li.textContent="Nothing waiting.";ul.appendChild(li);return;}
-  d.items.forEach(c=>{
-    const li=document.createElement("li"), t=document.createElement("span");
-    t.textContent=`${c.symbol} · ${c.name} (${c.industry}) by ${c.founderName}: ${num(c.founderShares)} founder + ${num(c.publicShares)} public of ${num(c.authorizedShares)}, IPO ${num(c.ipoPrice)}. ${c.description}`;
-    li.appendChild(t);
-    [["Approve",true],["Reject",false]].forEach(([label,yes])=>{
-      const b=document.createElement("button");b.type="button";b.className=yes?"btn":"btn ghost";b.textContent=label;b.style.marginLeft="8px";
+  const get=path=>fetch("/api/admin/exchange/"+path,{headers:{"x-admin-key":key},cache:"no-store"}).then(r=>r.ok?r.json():null).catch(()=>null);
+  const d=await get("companies");
+  if(!d){$("cexPanel").hidden=true;return;}
+  const [acts,listed,paused]=await Promise.all([get("actions"),get("companies?status=LISTED"),get("companies?status=SUSPENDED")]);
+  $("cexPanel").hidden=false;
+  // One row: a description and buttons that post to the exchange's admin routes, then reload the lists.
+  const row=(text,buttons)=>{
+    const li=document.createElement("li"), t=document.createElement("span");t.textContent=text;li.appendChild(t);
+    buttons.forEach(([label,primary,path,body,ask])=>{
+      const b=document.createElement("button");b.type="button";b.className=primary?"btn":"btn ghost";b.textContent=label;b.style.marginLeft="8px";
       b.addEventListener("click",async()=>{
+        if(ask&&!confirm(ask)) return;
         b.disabled=true;
-        const x=await fetch("/api/admin/exchange/company/approve",{method:"POST",headers:{"x-admin-key":key,"content-type":"application/json"},body:JSON.stringify({id:c.id,approve:yes})});
+        const x=await fetch("/api/admin/exchange/"+path,{method:"POST",headers:{"x-admin-key":key,"content-type":"application/json"},body:JSON.stringify(body)});
         const e=await x.json().catch(()=>({}));
         if(!x.ok){b.disabled=false;alert(e.error||"That didn't work.");return;}
         loadCex();
       });
       li.appendChild(b);
     });
-    ul.appendChild(li);
-  });
+    return li;
+  };
+  const fill=(ul,items,none,make)=>{$(ul).replaceChildren(...(items.length?items.map(make):[Object.assign(document.createElement("li"),{textContent:none})]));};
+  fill("cexList",d.items,"Nothing waiting.",c=>row(`${c.symbol} · ${c.name} (${c.industry}) by ${c.founderName}: ${num(c.founderShares)} founder + ${num(c.publicShares)} public of ${num(c.authorizedShares)}, IPO ${num(c.ipoPrice)}. ${c.description}`,
+    [["Approve",true,"company/approve",{id:c.id,approve:true}],["Reject",false,"company/approve",{id:c.id,approve:false}]]));
+  fill("cexActs",(acts&&acts.items)||[],"Nothing waiting.",a=>row(`${a.symbol} · ${a.name}: ${a.params.ratio}-for-1 split, asked by ${a.requester}. Open orders are cancelled; every holding is multiplied.`,
+    [["Approve",true,"action/approve",{id:a.id,approve:true}],["Reject",false,"action/approve",{id:a.id,approve:false}]]));
+  fill("cexLive",[...((listed&&listed.items)||[]),...((paused&&paused.items)||[])],"No companies trading.",c=>row(`${c.symbol} · ${c.name} by ${c.founderName}: ${c.status==="SUSPENDED"?"paused":"trading"}.`,
+    [c.status==="SUSPENDED"?["Resume",true,"company/suspend",{id:c.id,suspend:false}]:["Pause",false,"company/suspend",{id:c.id,suspend:true}],
+     ["Delist",false,"company/delist",{id:c.id},`Delist ${c.symbol}? Its open orders are cancelled and its shares can't be traded again. This can't be undone.`]]));
 }
 function showGate(msg){
   $("gate").hidden=false;$("dash").hidden=true;$("controls").hidden=true;

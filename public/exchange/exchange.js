@@ -179,7 +179,8 @@
 
     if (c.status === "IPO") out.push(ipoBox(c));
     else if (c.status === "LISTED") out.push(orderBox(c, book));
-    else out.push(Object.assign(el("div", "cx-box"), { textContent: "Trading in this company is paused." }));
+    else out.push(Object.assign(el("div", "cx-box"), { textContent: c.status === "DELISTED"
+      ? "This company was delisted. Shares stay with their holders, but they can't be traded any more." : "Trading in this company is paused." }));
 
     // order book
     const bbox = el("div", "cx-box"), grid = el("div", "cx-book");
@@ -362,7 +363,61 @@
       box.append(el("p", "cx-muted", "Starting the IPO issues the shares: yours to you, the public ones for sale at the IPO price for 24 hours."), go);
     }
     if (c.status === "IPO" || c.status === "LISTED") box.appendChild(btn("cx-go ghost", "See it in the market", () => { tab = "market"; sym = c.symbol; render(); }));
+    if (c.status === "LISTED" || c.status === "SUSPENDED") out.push(await moneyBox(c));
+    if (c.status === "LISTED") out.push(dividendBox(c), splitBox(c));
+    if (c.actions && c.actions.length) out.push(actionsBox(c.actions));
     return out;
+  }
+
+  /* ---------- phase 5: the company's money, dividends, splits ---------- */
+  async function moneyBox(c) {
+    const f = await api(`exchange/company/${c.id}/financials?period=all`);
+    const box = el("div", "cx-box");
+    box.appendChild(el("h3", "", "Company money"));
+    [["Cash now", f.cash], ["Raised in the IPO", f.ipoProceeds], ["Paid out as dividends", f.dividendsPaid]]
+      .forEach(([l, v]) => { const r = el("div", "cx-line"); r.append(el("span", "", l), el("b", "", fmt(v))); box.appendChild(r); });
+    box.appendChild(el("p", "cx-muted", "Companies don't earn coins yet, so the cash is what your IPO raised. Every number comes from the company's own ledger."));
+    return box;
+  }
+  function dividendBox(c) {
+    const shares = c.issuedShares - c.treasuryShares; // what players hold; the treasury gets no dividend
+    const box = el("div", "cx-box"), f = el("div", "cx-form"), lab = el("label", "cx-field", "Coins per share"), per = el("input");
+    per.type = "number"; per.min = "1"; per.inputMode = "numeric"; lab.appendChild(per);
+    const est = el("p", "cx-muted", `Paid at once to everyone holding shares (${fmt(shares)} shares), from the company's ${fmt(c.cash)} coins.`);
+    let armed = 0;
+    const go = btn("cx-go buy", "Pay dividend", () => {
+      const n = Math.floor(Number(per.value));
+      if (!(n > 0)) { msg("How many coins a share?", true); return; }
+      if (armed !== n) { armed = n; go.textContent = `Tap again to pay ${fmt(n * shares)}`; return; } // money leaves the company: ask twice
+      armed = 0;
+      act(go, () => api(`exchange/company/${c.id}/dividend`, { perShare: n, key: key() }), (r) => msg(`Paid ${fmt(r.dividend.total)} coins to ${r.dividend.holders} shareholders.`));
+    });
+    per.addEventListener("input", () => { armed = 0; go.textContent = "Pay dividend"; const n = Math.floor(Number(per.value)) || 0;
+      est.textContent = n ? `Pays ${fmt(n * shares)} coins in all; the company has ${fmt(c.cash)}.` : `Paid at once to everyone holding shares (${fmt(shares)} shares), from the company's ${fmt(c.cash)} coins.`; });
+    f.append(lab, est, go);
+    box.append(el("h3", "", "Pay a dividend"), f);
+    return box;
+  }
+  function splitBox(c) {
+    const box = el("div", "cx-box");
+    box.appendChild(el("h3", "", "Split the shares"));
+    const waiting = (c.actions || []).find((a) => a.status === "REQUESTED");
+    if (waiting) { box.appendChild(el("p", "cx-muted", `Waiting for the admin: a ${waiting.params.ratio}-for-1 split.`)); return box; }
+    let ratio = 2;
+    const chips = el("div", "cx-chips");
+    const go = btn("cx-go ghost", "", () => act(go, () => api(`exchange/company/${c.id}/split`, { ratio }), () => msg("Asked. The admin decides.")));
+    const set = (r) => { ratio = r; chips.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(Number(b.dataset.r) === r))); go.textContent = `Ask for a ${r}-for-1 split`; };
+    [2, 3, 4, 5, 10].forEach((r) => { const b = btn("cx-chip", `${r} for 1`, () => set(r)); b.dataset.r = r; chips.appendChild(b); });
+    set(2);
+    box.append(el("p", "cx-muted", "Everyone's shares multiply and the price divides, so nobody's holding is worth more or less. Open orders are cancelled first. The admin approves splits."), chips, go);
+    return box;
+  }
+  function actionsBox(actions) {
+    const box = el("div", "cx-box"), word = { REQUESTED: "waiting", DONE: "done", REJECTED: "not approved" };
+    box.appendChild(el("h3", "", "Requests and changes"));
+    const name = (a) => ({ SPLIT: `${a.params.ratio}-for-1 split`, SUSPEND: "Trading paused", RESUME: "Trading resumed", DELIST: "Delisted" }[a.kind] || a.kind);
+    actions.forEach((a) => { const l = el("div", "cx-line"); l.append(el("span", "", `${name(a)} · ${ago(a.effectiveAt || a.createdAt)}`), el("b", "", word[a.status] || a.status)); box.appendChild(l); });
+    return box;
   }
 
   /* ---------- history ---------- */
