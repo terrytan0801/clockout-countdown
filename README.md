@@ -1,4 +1,4 @@
-# Clock-out Countdown · v98.0
+# Clock-out Countdown · v99.0
 
 A phone app (PWA) where friends live together in a **cave** and count down to clock-out.
 
@@ -291,6 +291,8 @@ All the numbers are in `COINS` and `SHOP` at the top of `netlify/lib/handler.mjs
 **v97.** Tapping a village metro station no longer moves the page. The open card holds the page still by fixing `body` at its scroll position (`vLock`) instead of only hiding overflow, which let phones jump, and picking a station only moves the `.sel` highlight instead of redrawing the whole map (so the button you tapped stays in place). Closing the card puts the page back exactly where it was.
 
 **v98.** Cave Exchange phase 5 (on the dev site only; production keeps the exchange off). Companies have no income yet (Terry's call), so their cash is what the IPO raised. In My company a founder sees the company's money (from its own ledger), pays a dividend (whole coins a share, to every player holding shares, only from the company's cash, asking for a second tap) and asks for a 2/3/4/5/10-for-1 stock split. The admin page approves or rejects splits and pauses, resumes or delists trading companies. A split cancels open orders, multiplies every holding and divides the company's candles, so the price divides and the company's value stays the same. Code: `netlify/lib/exchange/dividends.mjs` and `corporate-actions.mjs`; test `db/test/exchange-company.test.mjs`.
+
+**v99.** A Godot trial of Siege (Terry: make it feel like a game, and try a real engine). `siege-godot/` is a Godot 4.8 project (GDScript, no addons): one practice raid on a cave-mate's house (the first with a house, else your own), read with `GET /api/siege/house?pid=` using the app's token from localStorage. Drag to aim, hold FIRE (or Space) to charge, iron balls and bombs; pieces break from hard knocks (mass × change in velocity), with trauma screen shake, hit-stop, slow motion on bombs, chips and smoke particles, damage numbers and sounds made in code. Nothing is sent back: no coins, no ammo, no raid. It exports (single-threaded, so no special headers) to `public/siege-godot/` (wasm 32 MB, about 8–9.5 MB compressed; the game itself 104 KB); the Siege title screen opens it in a full-screen iframe that turns sideways with Siege, and it closes itself with a postMessage. The service worker leaves `/siege-godot/` alone (it would otherwise save the Godot page as the app). Check headless with `godot --headless --path siege-godot -- --autotest` (four shots; exits 1 if nothing falls). Rebuild with `godot --headless --path siege-godot --export-release Web ../public/siege-godot/index.html`; Godot 4.8 with the web templates lives in `C:\Users\Greenway-Admin 3\Tools\godot48` (self-contained).
 
 **Fluff's Cloud Shield (v50).** Fluff's power is now Cloud Shield (it keeps the weather too): zaps take 20% less of a Fluff's coins at Lv1, 40% less at Lv2, and at Lv3 the first grab of each day is blocked entirely.
 

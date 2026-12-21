@@ -146,13 +146,25 @@
     [["raid", "⚔️", "Raid", left ? `${left} ${left === 1 ? "house" : "houses"} to hit today` : "Nobody left to hit today", "red"],
       ["build", "🏠", "My house", rub ? `${rub} chunks of rubble to clear` : `${pcs} pieces`, "green"],
       ["shop", "🛒", "Shop", "Weapons and ammo", "gold"],
-      ["log", "📜", "Who raided me", data.raids.length ? `${data.raids.length} ${data.raids.length === 1 ? "raid" : "raids"}` : "Nobody yet", "blue"]]
+      ["log", "📜", "Who raided me", data.raids.length ? `${data.raids.length} ${data.raids.length === 1 ? "raid" : "raids"}` : "Nobody yet", "blue"],
+      ["godot", "🧪", "Godot trial", "A practice raid in the new engine · nothing is saved", "gold"]]
       .forEach(([v, ic, name, sub, col]) => { const b = mk("button", "sg-btn " + col); b.type = "button"; b.append(mk("i", "", ic), mk("b", "", name), mk("small", "", sub));
-        b.addEventListener("click", () => { SND.play("click"); show(v); }); menu.appendChild(b); });
+        b.addEventListener("click", () => { SND.play("click"); v === "godot" ? godotTrial() : show(v); }); menu.appendChild(b); });
     const how = mk("button", "sg-skip", "❓ How to play"); how.type = "button";
     how.addEventListener("click", () => { SND.play("click"); localStorage.removeItem("siege.tips"); toast("Tips will show again in My house and on your next raid."); });
     logo.appendChild(how);
     panel.append(logo, menu);
+  }
+  // v99: the Godot trial (siege-godot/, exported to public/siege-godot/), full-screen over Siege. It only reads a house:
+  // a cave-mate's (the first one with a house) or your own, and saves nothing. It tells us to close with a postMessage.
+  function godotTrial() {
+    const t = data.targets.find((p) => p.house), pid = t ? t.id : S.me.id;
+    SND.music(false);
+    const f = mk("iframe", "sg-godot"); f.title = "Siege, Godot trial"; f.allow = "autoplay";
+    f.src = `/siege-godot/index.html?pid=${encodeURIComponent(pid)}`;
+    const onMsg = (e) => { if (e.origin === location.origin && e.source === f.contentWindow && e.data && e.data.siegeGodot === "close") { removeEventListener("message", onMsg); f.remove(); } };
+    addEventListener("message", onMsg);
+    $q(".sg-wrap").appendChild(f);
   }
   // the floating tip under the top bar
   function hint(msg, flash = false) { const el = $q(".sg-hint"); el.textContent = msg; el.classList.remove("flash"); if (flash) { void el.offsetWidth; el.classList.add("flash"); } }
