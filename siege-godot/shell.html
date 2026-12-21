@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, user-scalable=no, initial-scale=1.0">
+<title>$GODOT_PROJECT_NAME</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@800&display=swap">
+<!-- v100: Siege's own loading screen while the engine downloads: a cannon lobbing shots at a house, a burning fuse for
+     the progress, and tips. Replaces Godot's plain progress bar. -->
+<style>
+html,body,#canvas{margin:0;padding:0;border:0}
+body{background:#281a0d;overflow:hidden;touch-action:none;color:#fff;font-family:"Barlow Semi Condensed",system-ui,sans-serif}
+#canvas{display:block}
+#canvas:focus{outline:none}
+#load{position:absolute;inset:0;overflow:hidden;background:linear-gradient(#5fb4e8,#cfeefb 78%);transition:opacity .45s ease}
+#load.done{opacity:0;pointer-events:none}
+.sun{position:absolute;right:14%;top:12%;width:13vh;height:13vh;border-radius:50%;background:#fff3b0;box-shadow:0 0 0 3vh rgba(255,243,176,.25),0 0 0 7vh rgba(255,243,176,.12)}
+.cloud{position:absolute;width:18vh;height:6vh;background:#fff;border-radius:6vh;opacity:.92;animation:drift 38s linear infinite}
+.cloud::before,.cloud::after{content:"";position:absolute;background:#fff;border-radius:50%}
+.cloud::before{width:8vh;height:8vh;left:3vh;top:-4vh}
+.cloud::after{width:6vh;height:6vh;left:9vh;top:-2.6vh}
+.c1{top:14%;left:-20%}.c2{top:26%;left:-60%;animation-duration:52s;transform:scale(.7)}.c3{top:8%;left:-110%;animation-duration:46s}
+@keyframes drift{to{translate:220vw 0}}
+.hills{position:absolute;left:0;bottom:0;width:100%;height:100%}
+.ground{position:absolute;left:0;right:0;bottom:0;height:13%;background:#7a4f2a;border-top:1.6vh solid #5aa84f}
+.scene{position:absolute;left:50%;bottom:13%;width:150vh;height:40vh;transform:translateX(-50%)}
+.cannon{position:absolute;left:4%;bottom:0;width:22vh}
+.house{position:absolute;right:4%;bottom:0;width:26vh;animation:wobble 1.8s ease-in-out infinite;transform-origin:50% 100%}
+@keyframes wobble{0%,46%,100%{rotate:0deg}52%{rotate:-2.5deg}60%{rotate:1.5deg}68%{rotate:0deg}}
+/* the shot: x moves steadily, y goes up then falls, so together they make an arc */
+.shotx{position:absolute;left:14%;bottom:21%;width:3.4vh;height:3.4vh;animation:sx 1.8s linear infinite}
+.shoty{width:100%;height:100%;border-radius:50%;background:#3c4148;border:.5vh solid #111418;box-sizing:border-box;animation:sy 1.8s infinite}
+@keyframes sx{0%{translate:0 0;opacity:1}46%{translate:96vh 0;opacity:1}47%,100%{translate:96vh 0;opacity:0}}
+@keyframes sy{0%{translate:0 0;animation-timing-function:cubic-bezier(.33,.66,.66,1)}23%{translate:0 -26vh;animation-timing-function:cubic-bezier(.33,0,.66,.33)}46%,100%{translate:0 6vh}}
+.puff{position:absolute;left:14%;bottom:22%;width:6vh;height:6vh;border-radius:50%;background:rgba(240,235,225,.9);animation:puff 1.8s ease-out infinite;scale:0}
+@keyframes puff{0%{scale:.3;opacity:1}12%{scale:1.4;opacity:.7}24%,100%{scale:1.8;opacity:0}}
+.bang{position:absolute;right:13%;bottom:18%;width:12vh;height:12vh;border-radius:50%;background:radial-gradient(#fff6c8 20%,#ffb347 45%,rgba(229,56,59,0) 70%);scale:0;animation:bang 1.8s ease-out infinite}
+@keyframes bang{0%,45%{scale:0;opacity:0}47%{scale:.6;opacity:1}60%{scale:1.6;opacity:0}100%{scale:0;opacity:0}}
+.logo{position:absolute;left:0;right:0;top:9%;text-align:center}
+.logo b{display:inline-block;font-size:17vh;line-height:.9;letter-spacing:.05em;color:#ffd34d;rotate:-3deg;
+  text-shadow:0 .9vh 0 #3d2410,.6vh 0 0 #3d2410,-.6vh 0 0 #3d2410,0 -.6vh 0 #3d2410,.5vh .5vh 0 #3d2410,-.5vh .5vh 0 #3d2410;animation:bob 2.4s ease-in-out infinite}
+@keyframes bob{50%{translate:0 -1.2vh}}
+.logo small{display:block;margin-top:2vh;font-size:3.6vh;letter-spacing:.12em;text-shadow:0 .4vh 0 #3d2410,.3vh 0 0 #3d2410,-.3vh 0 0 #3d2410}
+/* progress: a fuse burning toward a bomb */
+.fuse{position:absolute;left:50%;bottom:3.2%;width:min(78vw,110vh);transform:translateX(-50%);display:flex;align-items:center;gap:2vh}
+.track{position:relative;flex:1;height:4.4vh;border-radius:3vh;background:rgba(40,24,10,.85);border:.6vh solid #3d2410;box-shadow:0 .7vh 0 #3d2410}
+.fill{position:absolute;left:.5vh;top:.5vh;bottom:.5vh;width:0;border-radius:2vh;background:linear-gradient(90deg,#ffd34d,#ff8a3d,#e5383b);transition:width .25s ease-out}
+.track.wait .fill{width:30%;animation:wait 1.2s ease-in-out infinite alternate}
+@keyframes wait{to{margin-left:calc(70% - 1vh)}}
+.spark{position:absolute;top:50%;left:0;width:3.6vh;height:3.6vh;margin:-1.8vh 0 0 -1.8vh;border-radius:50%;background:radial-gradient(#fff 25%,#ffd34d 50%,rgba(255,138,61,0) 72%);animation:flick .12s steps(2) infinite;transition:left .25s ease-out}
+.track.wait .spark{display:none}
+@keyframes flick{50%{scale:1.35}}
+.bomb{width:6.4vh;height:6.4vh;flex:none;border-radius:50%;background:#22252b;border:.6vh solid #111418;box-sizing:border-box;position:relative}
+.bomb::after{content:"";position:absolute;width:1.4vh;height:1.4vh;border-radius:50%;background:rgba(255,255,255,.35);left:1vh;top:1vh}
+.pct{position:absolute;left:0;right:0;bottom:11%;text-align:center;font-size:4.2vh;letter-spacing:.08em;text-shadow:0 .4vh 0 #3d2410,.3vh 0 0 #3d2410,-.3vh 0 0 #3d2410}
+.tip{position:absolute;left:50%;top:46%;transform:translateX(-50%);max-width:80vw;padding:1.2vh 3vh;border-radius:4vh;background:rgba(40,24,10,.72);font-size:3.4vh;text-align:center;transition:opacity .3s}
+.tip.out{opacity:0}
+#notice{display:none;position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);max-width:80vw;padding:3vh 4vh;border-radius:2vh;background:#fff3c4;color:#3d2410;border:.6vh solid #3d2410;font-size:3.6vh;text-align:center;z-index:2}
+@media (prefers-reduced-motion:reduce){#load *,#load *::before,#load *::after{animation:none!important}.shotx,.puff,.bang{display:none}}
+</style>
+$GODOT_HEAD_INCLUDE
+</head>
+<body>
+<canvas id="canvas">Your browser does not support the canvas tag.</canvas>
+<noscript>Your browser does not support JavaScript.</noscript>
+<div id="load" aria-busy="true">
+  <div class="sun"></div><div class="cloud c1"></div><div class="cloud c2"></div><div class="cloud c3"></div>
+  <svg class="hills" viewBox="0 0 1600 900" preserveAspectRatio="none" aria-hidden="true">
+    <path d="M0 640 C200 560 360 600 520 570 S860 520 1040 575 S1400 540 1600 590 V900 H0Z" fill="#9fd3a8"/>
+    <path d="M0 720 C180 660 330 700 520 670 S900 640 1080 690 S1420 650 1600 690 V900 H0Z" fill="#6fbf73"/>
+  </svg>
+  <div class="ground"></div>
+  <div class="scene" aria-hidden="true">
+    <svg class="cannon" viewBox="0 0 220 150">
+      <g transform="translate(110 70) rotate(-32)"><rect x="-30" y="-19" width="100" height="38" fill="#3b4148" stroke="#1d2b25" stroke-width="5"/><rect x="52" y="-23" width="22" height="46" fill="#2b3036" stroke="#1d2b25" stroke-width="5"/></g>
+      <path d="M54 130 H140 L116 92 H74Z" fill="#a8692f" stroke="#4a2f17" stroke-width="5" stroke-linejoin="round"/>
+      <circle cx="80" cy="126" r="20" fill="#7a4a1f" stroke="#4a2f17" stroke-width="5"/><circle cx="122" cy="126" r="20" fill="#7a4a1f" stroke="#4a2f17" stroke-width="5"/>
+      <rect x="10" y="140" width="200" height="10" fill="#a8692f"/>
+    </svg>
+    <svg class="house" viewBox="0 0 260 230">
+      <path d="M50 96 L130 18 L210 96Z" fill="#c8894a" stroke="#4a2f17" stroke-width="5" stroke-linejoin="round"/>
+      <rect x="40" y="96" width="180" height="22" fill="#c8894a" stroke="#4a2f17" stroke-width="5"/>
+      <rect x="40" y="118" width="56" height="56" fill="#c8894a" stroke="#4a2f17" stroke-width="5"/><rect x="164" y="118" width="56" height="56" fill="#c8894a" stroke="#4a2f17" stroke-width="5"/>
+      <rect x="40" y="174" width="56" height="56" fill="#c8894a" stroke="#4a2f17" stroke-width="5"/><rect x="164" y="174" width="56" height="56" fill="#c8894a" stroke="#4a2f17" stroke-width="5"/>
+      <rect x="96" y="118" width="68" height="56" fill="#aadcff" stroke="#4d7fae" stroke-width="5"/><path d="M106 166 L150 126" stroke="#fff" stroke-width="5"/>
+      <rect x="96" y="174" width="68" height="56" fill="#9aa3ad" stroke="#3b4148" stroke-width="5"/>
+      <circle cx="130" cy="150" r="17" fill="#f2994a" stroke="#1d2b25" stroke-width="4"/><circle cx="124" cy="146" r="4.5" fill="#fff"/><circle cx="136" cy="146" r="4.5" fill="#fff"/>
+    </svg>
+    <div class="puff"></div><div class="shotx"><div class="shoty"></div></div><div class="bang"></div>
+  </div>
+  <div class="logo"><b>SIEGE</b><small>GODOT TRIAL · PRACTICE RAID</small></div>
+  <div class="tip" id="tip">Hold FIRE longer to shoot further.</div>
+  <div class="pct" id="pct">LOADING THE CANNON…</div>
+  <div class="fuse"><div class="track wait" id="track"><div class="fill" id="fill"></div><div class="spark" id="spark"></div></div><div class="bomb"></div></div>
+  <div id="notice" role="alert"></div>
+</div>
+<script src="$GODOT_URL"></script>
+<script>
+const GODOT_CONFIG = $GODOT_CONFIG;
+const engine = new Engine(GODOT_CONFIG);
+(function () {
+  const load = document.getElementById("load"), track = document.getElementById("track"), fill = document.getElementById("fill"),
+    spark = document.getElementById("spark"), pct = document.getElementById("pct"), tip = document.getElementById("tip"), notice = document.getElementById("notice");
+  const TIPS = ["Hold FIRE longer to shoot further.", "Drag anywhere on the field to aim.", "Bombs blow nearby pieces flying.",
+    "Glass breaks easily. Stone is tough.", "Hit their monster for an OUCH!", "Iron balls punch through walls.", "Nothing is saved: smash away."];
+  let t = 0;
+  const tipTimer = setInterval(() => { tip.classList.add("out"); setTimeout(() => { t = (t + 1) % TIPS.length; tip.textContent = TIPS[t]; tip.classList.remove("out"); }, 300); }, 2600);
+  function fail(err) {
+    console.error(err);
+    clearInterval(tipTimer);
+    notice.textContent = "Siege couldn't start here: " + (err && err.message ? err.message : String(err)) + ". Tap BACK in Siege and try the normal raid.";
+    notice.style.display = "block";
+  }
+  const missing = Engine.getMissingFeatures({ threads: false });
+  if (missing.length) { fail(new Error("this browser is missing " + missing.join(", "))); return; }
+  engine.startGame({
+    onProgress: function (current, total) {
+      if (current > 0 && total > 0) {
+        const p = Math.min(1, current / total);
+        track.classList.remove("wait");
+        fill.style.width = "max(0px, calc(" + (p * 100) + "% - 1vh))";
+        spark.style.left = (p * 100) + "%";
+        pct.textContent = p < 1 ? "LOADING " + Math.round(p * 100) + "% · " + (current / 1048576).toFixed(1) + " MB" : "AIMING…";
+      } else {
+        track.classList.add("wait");
+      }
+    },
+  }).then(() => {
+    clearInterval(tipTimer);
+    load.classList.add("done");
+    load.setAttribute("aria-busy", "false");
+    setTimeout(() => load.remove(), 500);
+  }, fail);
+}());
+</script>
+</body>
+</html>

@@ -30,6 +30,10 @@ var is_mon := false
 var mon_color := Color("#7c5cff")
 var dead := false
 var flash := 0.0
+var pop := 1.0: # 0..1 while the house pops in
+	set(v):
+		pop = v
+		queue_redraw()
 var squash := 0.0
 var _prev := Vector2.ZERO
 var _seed := 1
@@ -136,6 +140,7 @@ func _draw() -> void:
 	if is_mon:
 		_draw_mon()
 		return
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2(pop, pop))
 	var m: Dictionary = MATS[mat]
 	if mat == "weapon":
 		_draw_weapon(m)
@@ -212,7 +217,7 @@ func _draw_weapon(m: Dictionary) -> void:
 
 func _draw_mon() -> void:
 	var s := 1.0 + squash * 0.35
-	draw_set_transform(Vector2.ZERO, -rotation, Vector2(s, 1.0 / s)) # stays upright while it rolls
+	draw_set_transform(Vector2.ZERO, -rotation, Vector2(s, 1.0 / s) * pop) # stays upright while it rolls
 	draw_circle(Vector2(0, 2), MON_R, mon_color)
 	draw_circle(Vector2(0, 8), MON_R * 0.55, mon_color.lightened(0.35))
 	draw_arc(Vector2(0, 2), MON_R, 0, TAU, 32, Color("#1d2b25"), 3.0, true)

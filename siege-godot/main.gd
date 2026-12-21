@@ -55,7 +55,7 @@ var sub: Label
 var score: Label
 var hint: Label
 var ang_label: Label
-var ammo_btn: Button
+var ammo_slots: Dictionary = {} # kind -> AmmoSlot
 var fire_btn: Button
 var power_bar: PowerBar
 
@@ -181,6 +181,15 @@ func _build_house() -> void:
 	mon = Piece.make_mon(Vector2(PLOT_X0 + float(m.get("x", 300)), GROUND - float(m.get("y", 22))), owner_color, self)
 	world.add_child(mon)
 	mon.sleeping = true
+	var order: Array = pieces.duplicate()
+	order.sort_custom(func(a: Piece, b: Piece) -> bool: return a.position.y > b.position.y) # bottom up
+	order.append(mon)
+	for n in order.size():
+		var p: Piece = order[n]
+		p.pop = 0.0
+		var tw := p.create_tween()
+		tw.tween_interval(0.25 + n * 0.045)
+		tw.tween_property(p, "pop", 1.0, 0.28).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 
 
 # ---------- aiming and firing ----------
@@ -198,6 +207,8 @@ func _unhandled_input(e: InputEvent) -> void:
 				_charge_start()
 			else:
 				_charge_end()
+		elif e.pressed and e.keycode in [KEY_1, KEY_2]:
+			_pick_ammo(Ball.KINDS.keys()[0 if e.keycode == KEY_1 else 1])
 		elif e.pressed and e.keycode in [KEY_UP, KEY_DOWN]:
 			_set_angle(angle + deg_to_rad(-1.0 if e.keycode == KEY_UP else 1.0))
 
@@ -508,17 +519,20 @@ func _build_hud() -> void:
 	_place(hint, Control.PRESET_CENTER_TOP, Vector2(-450, 126), Vector2(900, 54))
 	hint.visible = false
 
-	ammo_btn = _btn("", Color("#2a1a0c"), Color("#ffd34d"), 32, 22)
-	_place(ammo_btn, Control.PRESET_BOTTOM_LEFT, Vector2(28, -28 - 116), Vector2(300, 116))
-	ammo_btn.pressed.connect(func() -> void:
-		ammo = "bomb" if ammo == "iron" else "iron"
-		sfx.play("click")
-		_ammo_text())
-	_ammo_text()
+	# v100: both kinds of ammo on show, the loaded one lit up; tap the other to load it
+	var i := 0
+	for k in Ball.KINDS:
+		var slot := AmmoSlot.new()
+		slot.kind = k
+		slot.on = k == ammo
+		_place(slot, Control.PRESET_BOTTOM_LEFT, Vector2(28 + i * 168, -28 - 150), Vector2(152, 150))
+		slot.pressed.connect(_pick_ammo.bind(k))
+		ammo_slots[k] = slot
+		i += 1
 
 	ang_label = _label("", 34, Color.WHITE)
 	ang_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-	_place(ang_label, Control.PRESET_BOTTOM_LEFT, Vector2(36, -28 - 116 - 56), Vector2(300, 50))
+	_place(ang_label, Control.PRESET_BOTTOM_LEFT, Vector2(36, -28 - 150 - 56), Vector2(300, 50))
 	_set_angle(angle)
 
 	fire_btn = _btn("FIRE", Color("#e5383b"), Color("#3d2410"), 50, 100)
@@ -530,8 +544,20 @@ func _build_hud() -> void:
 	_place(power_bar, Control.PRESET_BOTTOM_RIGHT, Vector2(-28 - 230, -28 - 200 - 24 - 44), Vector2(230, 44)) # right above FIRE, clear of the house
 
 
-func _ammo_text() -> void:
-	ammo_btn.text = "%s\nTAP TO SWITCH" % Ball.KINDS[ammo].name
+func _pick_ammo(k: String) -> void:
+	var slot: AmmoSlot = ammo_slots[k]
+	slot.pivot_offset = slot.size / 2
+	slot.scale = Vector2(1.18, 1.18)
+	create_tween().tween_property(slot, "scale", Vector2.ONE, 0.3).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	if k == ammo:
+		return
+	ammo = k
+	for kind in ammo_slots:
+		ammo_slots[kind].on = kind == ammo
+	cannon.load_t = 1.0 # the new shot slides into the barrel
+	sfx.play("click")
+	sfx.play("thud", -12.0)
+	fx.word(CANNON + Vector2(30, -120), "%s LOADED!" % Ball.KINDS[k].name, 40, Color("#ffd34d"))
 
 
 func _btn(text: String, bg: Color, border: Color, font: int, radius: int) -> Button:
@@ -680,8 +706,10 @@ class Clouds extends Node2D:
 class Cannon extends Node2D:
 	var game: Node
 	var kick := 0.0
+	var load_t := 0.0
 	func _process(delta: float) -> void:
 		kick = maxf(0.0, kick - delta * 5.0)
+		load_t = maxf(0.0, load_t - delta * 4.0)
 	func _draw() -> void:
 		var ang: float = game.angle
 		var back := -Vector2.from_angle(ang) * 16.0 * kick
@@ -692,6 +720,14 @@ class Cannon extends Node2D:
 		draw_rect(Rect2(-30, -19, 100, 38), Color("#1d2b25"), false, 4.0)
 		draw_rect(Rect2(52, -23, 22, 46), Color("#1d2b25"), false, 4.0)
 		draw_line(Vector2(-22, -11), Vector2(48, -11), Color(1, 1, 1, 0.25), 4.0)
+		if kick < 0.15: # what's loaded peeks out of the barrel (it slides in when you switch)
+			var k: Dictionary = Ball.KINDS[game.ammo]
+			var bx := 76.0 + 34.0 * load_t
+			draw_circle(Vector2(bx, 0), 13.0, k.color)
+			draw_arc(Vector2(bx, 0), 13.0, 0, TAU, 20, Color("#111418"), 3.0)
+			if game.ammo == "bomb":
+				var f := 3.5 + 2.0 * sin(Time.get_ticks_msec() * 0.04)
+				draw_circle(Vector2(bx + 4, -15), f, Color("#ffd34d"))
 		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 		draw_colored_polygon(PackedVector2Array([CANNON + Vector2(-56, 30), CANNON + Vector2(30, 30), CANNON + Vector2(6, -8), CANNON + Vector2(-36, -8)]), Color("#a8692f"))
 		draw_polyline(PackedVector2Array([CANNON + Vector2(-56, 30), CANNON + Vector2(30, 30), CANNON + Vector2(6, -8), CANNON + Vector2(-36, -8), CANNON + Vector2(-56, 30)]), Color("#4a2f17"), 4.0)
@@ -751,8 +787,8 @@ class Fx extends Node2D:
 	func number(at: Vector2, d: float) -> void:
 		_float_text(at + Vector2(randf_range(-14, 14), -20), "-%d" % roundi(d), 30 if d < 60 else 40, Color("#ffd34d") if d < 60 else Color("#ff7a59"))
 
-	func word(at: Vector2, text: String) -> void:
-		_float_text(at, text, 54, Color.WHITE)
+	func word(at: Vector2, text: String, size := 54, col := Color.WHITE) -> void:
+		_float_text(at, text, size, col)
 
 	func _float_text(at: Vector2, text: String, size: int, col: Color) -> void:
 		var l := Label.new()
@@ -761,10 +797,10 @@ class Fx extends Node2D:
 		l.add_theme_color_override("font_color", col)
 		l.add_theme_color_override("font_outline_color", Color("#3d2410"))
 		l.add_theme_constant_override("outline_size", 10)
-		l.position = at - Vector2(60, 30)
-		l.size = Vector2(120, 60)
+		l.position = at - Vector2(200, 30)
+		l.size = Vector2(400, 60)
 		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		l.pivot_offset = Vector2(60, 30)
+		l.pivot_offset = Vector2(200, 30)
 		l.scale = Vector2(0.4, 0.4)
 		add_child(l)
 		var tw := l.create_tween()
@@ -796,6 +832,52 @@ class Fx extends Node2D:
 			draw_circle(b[0], 40.0 + 170.0 * t, Color(1, 0.6, 0.2, 0.55 * (1.0 - t)))
 			draw_circle(b[0], 30.0 + 90.0 * t, Color(1, 0.95, 0.7, 0.9 * (1.0 - t)))
 			draw_arc(b[0], 60.0 + 260.0 * t, 0, TAU, 48, Color(1, 1, 1, 0.6 * (1.0 - t)), 8.0 * (1.0 - t) + 1.0)
+
+
+## One ammo slot: a picture of the shot, its name, and "LOADED" when it's the one in the cannon.
+class AmmoSlot extends Button:
+	var kind := "iron"
+	var on := false:
+		set(v):
+			on = v
+			modulate = Color.WHITE if v else Color(1, 1, 1, 0.85)
+			queue_redraw()
+	func _ready() -> void:
+		flat = true
+		focus_mode = Control.FOCUS_NONE
+		tooltip_text = ""
+	func _draw() -> void:
+		var r := Rect2(Vector2.ZERO, size)
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = Color("#ffd34d") if on else Color(0.16, 0.1, 0.04, 0.82)
+		sb.border_color = Color("#3d2410")
+		sb.set_border_width_all(5)
+		sb.border_width_bottom = 5 if button_pressed or is_pressed() else 12
+		sb.set_corner_radius_all(24)
+		draw_style_box(sb, r)
+		var k: Dictionary = Ball.KINDS[kind]
+		var c := Vector2(size.x / 2, size.y * 0.42)
+		var rad := size.y * 0.17
+		draw_circle(c + Vector2(0, rad + 6), rad * 0.9, Color(0, 0, 0, 0.18))
+		draw_circle(c, rad, k.color)
+		draw_arc(c, rad, 0, TAU, 28, Color("#111418"), 4.0, true)
+		draw_circle(c - Vector2(rad, rad) * 0.35, rad * 0.28, Color(1, 1, 1, 0.4))
+		if kind == "bomb":
+			draw_line(c + Vector2(rad * 0.5, -rad * 0.8), c + Vector2(rad * 0.95, -rad * 1.4), Color("#7a4a1f"), 4.0)
+			draw_circle(c + Vector2(rad, -rad * 1.5), 6.0, Color("#ffd34d"))
+			draw_circle(c + Vector2(rad, -rad * 1.5), 3.0, Color.WHITE)
+		var font := get_theme_font("font")
+		var ink := Color("#3d2410") if on else Color.WHITE
+		draw_string(font, Vector2(0, size.y - 26), k.name, HORIZONTAL_ALIGNMENT_CENTER, size.x, 24, ink)
+		if on:
+			var tag := Rect2(Vector2(size.x / 2 - 52, -16), Vector2(104, 32))
+			var ts := StyleBoxFlat.new()
+			ts.bg_color = Color("#e5383b")
+			ts.border_color = Color("#3d2410")
+			ts.set_border_width_all(4)
+			ts.set_corner_radius_all(16)
+			draw_style_box(ts, tag)
+			draw_string(font, Vector2(tag.position.x, tag.position.y + 23), "LOADED", HORIZONTAL_ALIGNMENT_CENTER, tag.size.x, 20, Color.WHITE)
 
 
 ## The power meter next to FIRE.
