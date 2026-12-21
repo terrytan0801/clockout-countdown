@@ -1317,7 +1317,7 @@ body.calm .fsprop span{animation:none}
 
 /* v96: the main views live in a bar at the bottom, in thumb reach: Board, Chat, Days, coins, Home, Siege */
 body.bnav{padding-bottom:calc(86px + env(safe-area-inset-bottom,0px))}
-#segRow{position:fixed;left:0;right:0;bottom:0;z-index:15;display:grid;grid-template-columns:3fr 1fr 1fr 1fr;align-items:stretch;gap:0;
+#segRow{position:fixed;left:0;right:0;bottom:0;z-index:15;display:grid;grid-template-columns:3fr 1fr 1fr;align-items:stretch;gap:0;
   padding:4px max(6px,calc((100vw - 640px) / 2)) max(6px,env(safe-area-inset-bottom,0px));background:var(--card);border-top:1.5px solid var(--line);box-shadow:0 -6px 18px rgba(0,0,0,.08)}
 #segRow[hidden]{display:none}
 #segRow .seg{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0;background:none;border:0;border-radius:0;padding:0;max-width:none}
@@ -1337,6 +1337,76 @@ body.bnav[data-view=chat] .chat{height:calc(100dvh - var(--chat-top,200px) - 12p
 .foot .howto summary::before{content:"? ";display:inline-grid;place-items:center;width:20px;height:20px;margin-right:6px;border-radius:50%;border:1.5px solid currentColor;font-size:12px;line-height:1}
 .foot .howto summary::-webkit-details-marker{display:none}
 .foot .howto span{display:block;margin-top:3px}
+/* v101: a playful, game-like skin: chunky outlines with a solid drop under cards and buttons that squash when pressed,
+   the coin pill moves from the bottom bar into the header, compact person cards, a livelier calendar and Home */
+:root{--outline:#25282d;--drop:rgba(0,0,0,.32);--gold:#ffd34d;--gold-edge:#9a6a00;--gold-ink:#3d2a00}
+@media (prefers-color-scheme:dark){:root{--outline:#050607;--drop:rgba(0,0,0,.7)}}
+header{border-radius:18px;box-shadow:0 5px 0 #0b0c0e;position:relative}
+header .chip,header .btn{border-radius:12px;box-shadow:0 3px 0 rgba(0,0,0,.5)}
+header .coinbtn{position:absolute;top:12px;right:12px;z-index:2;min-height:34px;padding:0 12px 0 5px;gap:6px;border:2.5px solid var(--gold-edge);border-radius:999px;
+  background:var(--gold);color:var(--gold-ink);box-shadow:0 3px 0 var(--gold-edge);font:800 16px/1 var(--f-display);letter-spacing:.02em;transition:transform .08s,box-shadow .08s}
+header .coinbtn .mc{width:24px;height:24px;flex:none}
+header .coinbtn:active{transform:translateY(2px);box-shadow:0 1px 0 var(--gold-edge)}
+body:not(.bnav) header .coinbtn{display:none}
+body.bnav[data-view]:not([data-view="board"]) header .htext{padding-right:104px}
+.btn,.lbtn,.icon-btn,.chip{border-radius:12px;transition:transform .08s,box-shadow .08s}
+.btn,.lbtn,.icon-btn{font-family:var(--f-display);font-weight:800;letter-spacing:.04em}
+.btn{box-shadow:0 3px 0 #000}
+.btn.ghost,.icon-btn{background:var(--card);border:2px solid var(--outline);box-shadow:0 3px 0 var(--outline)}
+.btn.danger{border-width:2px;box-shadow:0 3px 0 var(--danger)}
+.btn:not([disabled]):active,.lbtn:not([disabled]):active,.icon-btn:not([disabled]):active,.chip:active{transform:translateY(2px);box-shadow:0 1px 0 var(--drop)}
+.banner,.ringbar{border:2px solid var(--outline);border-radius:16px;box-shadow:0 4px 0 var(--outline)}
+/* person cards: monster on the left, everything else beside it; the buttons share a row with the time left */
+.lanes{gap:14px}
+.lane:not(.hint){grid-template-columns:60px minmax(0,1fr) auto;grid-template-areas:"mon row1 row1" "mon big big" "mon perks perks" "bar bar bar" "stops stops stops" "sub sub acts";
+  column-gap:10px;row-gap:2px;align-items:center}
+.lane,.lane.first,.lane.overtime{border-radius:18px;padding:12px 14px 12px 12px}
+.lane:not(.rainbow){border:2.5px solid var(--outline);box-shadow:0 5px 0 var(--outline)}
+.lane.first:not(.rainbow),.lane.overtime:not(.rainbow){border-color:var(--c);box-shadow:0 5px 0 var(--c)}
+.lane.rainbow{border-width:3px;box-shadow:0 5px 0 var(--outline)}
+.lane .mid{display:contents}
+.lane .row1{grid-area:row1}
+.lane .big{grid-area:big;font-size:clamp(20px,8cqi,28px);line-height:1.05}
+.lane .perks{grid-area:perks}
+.lane .perks:empty{display:none}
+.lane .sub{grid-area:sub;padding:0;font-size:12px}
+.lane .bar{grid-area:bar;margin:12px 11px 0}
+.lane .stops{grid-area:stops;margin-top:4px}
+.lane .acts{grid-area:acts;margin:6px 0 0;justify-content:flex-end;flex-wrap:nowrap;gap:6px}
+.lane .acts:empty{display:none}
+.lane .mon{grid-area:mon;width:60px;height:60px;margin:0;align-self:start;border-radius:16px;background:var(--cs)}
+.lane .name{font-size:18px}
+.lane .lbtn{height:34px;padding:0 11px;border:2px solid var(--c);box-shadow:0 3px 0 var(--c);background:var(--card)}
+.lane .lbtn.zap,.lane .lbtn.solid{background:var(--c);color:#fff;box-shadow:0 3px 0 color-mix(in srgb,var(--c) 60%,#000)}
+.lane .lbtn.zap[disabled]{background:var(--cs);color:var(--c);box-shadow:0 3px 0 var(--cs)}
+.lane.hint{border-style:dashed;box-shadow:none}
+/* bottom bar: the open view sits on a gold token that hops when you pick it */
+#segRow{border-top:2.5px solid var(--outline);border-radius:20px 20px 0 0;box-shadow:0 -4px 0 var(--drop)}
+#segRow .seg button,#segRow .homebtn{font-family:var(--f-display);font-weight:800;font-size:11.5px;transition:background .15s}
+#segRow .seg button[aria-selected="true"],#segRow .homebtn[aria-pressed="true"]{background:var(--gold);color:var(--gold-ink);box-shadow:inset 0 0 0 2px var(--gold-edge),0 3px 0 var(--gold-edge)}
+#segRow .seg button[aria-selected="true"] .bn-ic,#segRow .homebtn[aria-pressed="true"] svg{animation:bnhop .35s ease}
+@keyframes bnhop{40%{transform:translateY(-5px) scale(1.15)}}
+/* Days: chunky tiles, tinted weekends, today on a gold tile */
+.cal{gap:7px}
+.calday{border-radius:12px;border:2px solid var(--outline);box-shadow:0 3px 0 var(--outline)}
+.calday.empty{background-color:var(--card);border-color:var(--line);box-shadow:0 3px 0 var(--line)}
+.calday.empty:nth-child(7n+6),.calday.empty:nth-child(7n){background-color:var(--track)}
+.calday.today{outline:0;border-color:var(--gold-edge);background-color:var(--gold);box-shadow:0 3px 0 var(--gold-edge)}
+.calday.today .n{color:var(--gold-ink)}
+.calday.today.has .n{color:#fff}
+.calday.future{opacity:.4;border-style:dashed;box-shadow:none}
+.calday:not([disabled]):active{transform:translateY(2px);box-shadow:0 1px 0 var(--outline)}
+.calday .n{font:800 14px/1 var(--f-display)}
+.days-head h2{font-size:26px;text-transform:uppercase;letter-spacing:.03em}
+#daysHint{position:relative;margin-top:14px;padding:12px 14px;border:2px solid var(--outline);border-radius:16px;background:var(--card);color:var(--ink);box-shadow:0 4px 0 var(--outline)}
+/* Home: four big buttons with a picture each */
+.home-btns{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.home-btns .btn{min-height:58px;padding:6px 2px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;font-size:13px}
+.home-btns .btn::before{font-size:22px;line-height:1;letter-spacing:0}
+#villBtn::before{content:"🏘️"}#bagBtn::before{content:"🎒"}#decoBtn::before{content:"🛍️"}#rankBtn::before{content:"🏆"}
+.home-btns .btn[aria-pressed="true"]{background:var(--gold);color:var(--gold-ink);border-color:var(--gold-edge);box-shadow:0 3px 0 var(--gold-edge)}
+.home-sub{font:800 15px/1.2 var(--f-display);text-transform:uppercase;letter-spacing:.04em}
+@media (prefers-reduced-motion:reduce){#segRow .bn-ic,#segRow svg{animation:none!important}.btn,.lbtn,.icon-btn,.chip,.calday,header .coinbtn{transition:none}}
 </style>
 </head>
 <body class="booting">
@@ -1353,6 +1423,7 @@ body.bnav[data-view=chat] .chat{height:calc(100dvh - var(--chat-top,200px) - 12p
 <div class="wrap">
   <div id="shot">
     <header>
+      <button class="coinbtn" id="coinBtn" type="button" aria-label="Monster coins"><svg class="mc" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="9" fill="#f2c94c" stroke="#b07d12" stroke-width="2"/><path d="M6 14V6.5l4 5 4-5V14" fill="none" stroke="#8a5d00" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/></svg><b id="coinAmt">0</b></button>
       <div class="htext">
         <span class="eyebrow" id="eyebrow">Punch clock · UTC+8</span>
         <h1 id="title">Clock-out Countdown</h1>
@@ -1382,7 +1453,6 @@ body.bnav[data-view=chat] .chat{height:calc(100dvh - var(--chat-top,200px) - 12p
       <button id="tabChat" role="tab" type="button" aria-selected="false"><svg class="bn-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v11H10l-6 4z"/></svg><span>Chat</span><span class="unread" id="unread" hidden></span></button>
       <button id="tabDays" role="tab" type="button" aria-selected="false"><svg class="bn-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg><span>Days</span><span class="unread" id="daysDot" hidden></span></button>
     </div>
-    <button class="coinbtn" id="coinBtn" type="button" aria-label="Monster coins"><svg class="mc" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="9" fill="#f2c94c" stroke="#b07d12" stroke-width="2"/><path d="M6 14V6.5l4 5 4-5V14" fill="none" stroke="#8a5d00" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/></svg><b id="coinAmt">0</b></button>
     <button class="homebtn" id="homeBtn" type="button" aria-pressed="false">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 20V11Q3 4 12 4Q21 4 21 11V20Z" fill="currentColor" opacity=".22"/><path d="M3 20V11Q3 4 12 4Q21 4 21 11V20H15V15Q15 12.5 12 12.5Q9 12.5 9 15V20Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>
       <span>Home</span>
@@ -1584,7 +1654,7 @@ body.bnav[data-view=chat] .chat{height:calc(100dvh - var(--chat-top,200px) - 12p
     <span>Tap <b>⚡ Zap</b> on a cave-mate to buzz their phone. Once every 10 minutes per person.</span>
     <span>Twice a day, at random times, everyone's phone rings. Film 2 to 4 seconds of what you're doing; it all lands in <b>Days</b>.</span>
     </details>
-    <span>v100.0</span>
+    <span>v101.0</span>
   </div>
 </div>
 
@@ -5547,6 +5617,12 @@ $("shareVid").addEventListener("click",async()=>{
 // Each entry: version, when it went out (Singapore time), what changed, and an optional short comic.
 // Add new updates at the top. Your monster hops in the News button until the newest one has been opened.
 const NEWS=[
+  {id:"v101-playful",v:"v101.0",at:"2026-12-21T17:00",title:"A more playful look",changes:[
+    "Chunky buttons that squash when you tap them, and cards with a bold outline.",
+    "Friends' cards are about a third shorter, so more of the cave fits on one screen.",
+    "Your coins sit at the top right now, out of the bottom bar.",
+    "Days: bigger tiles, grey weekends, today in gold. Home: big Village, Bag, Shop and Ranks buttons."],panels:[
+    {art:"smooth",title:"Playful",text:"Bolder cards and buttons, coins up top."}]},
   {id:"v100-godot",v:"v99.0–100.0",at:"2026-12-21T15:00",title:"Siege, Godot trial",changes:[
     "Try Siege built in a real game engine (Godot): tap ⚔️ Siege, then 🧪 Godot trial. It's a practice raid on a cave-mate's house: drag to aim, hold FIRE, let go. Iron balls and bombs, screen shake, flying chips and sound. Nothing is saved: no coins, no ammo, no raid. The first time it loads about 8 MB, with its own loading screen: a cannon shelling a house while a fuse burns down, and tips.",
     "Both kinds of ammo sit side by side at the bottom left, the loaded one lit up gold. Tap the other to load it: you see it slide into the cannon. The house pops in piece by piece.",
