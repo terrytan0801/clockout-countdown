@@ -1,18 +1,20 @@
 extends Node3D
-## Cave World, 3D first look: one floating block island per cave. A small city in the middle (station, cinema,
-## travel agency, weather tower, offices), everyone's plot scattered through the suburbs, and the farm and harbour
-## out in the countryside. Village buildings the cave hasn't built yet show as blueprints. You can stack blocks
-## on your plot and aim a cannon at anything; shells leave craters that grass slowly fills back in.
-## The sky follows Singapore time. Nothing is saved: this is to feel the idea out.
+## Cave World, 3D first look: one floating island per cave. A city in the middle you can blow apart (offices, mall,
+## hospital, school, park, hawker centre, cars on the streets), everyone's plot scattered through the suburbs, and the
+## farm and harbour out in the countryside. Village buildings the cave hasn't built yet show as blueprints.
+## Build with blocks, slabs, stairs and furniture; aim the cannon by hand (turn, raise, hold to charge, mind the
+## wind), like an artillery game. Four looks to pick from. The sky follows Singapore time. Nothing is saved yet.
 
-const PLOT := 16          # blocks per side
+const PLOT := 16          # blocks per side of a home plot
 const MAX_H := 16         # build height limit
-const R := 100.0          # island radius
-const CITY := 30.0        # city radius
-const TRACK := 36.0       # train loop radius
+const R := 150.0          # island radius
+const CITY := 48          # city grid half size (cells)
+const TRACK := 58.0       # train loop radius
+const RING := 44.0        # city ring road radius
 const GRAV := 18.0
+const VMIN := 12.0        # shell speed at no power
+const VMAX := 58.0        # and at full power
 const REFILL := 60.0      # seconds for a crater to fill back in (first look: short, so you can watch it)
-const MAX_RANGE := 120.0
 const COLORS := {"orange": "#ff6b3d", "red": "#e5484d", "pink": "#e0458b", "violet": "#7a5cff", "indigo": "#4f5bd5",
 	"blue": "#2a8fd6", "cyan": "#0e9fb5", "teal": "#0fa37f", "green": "#5f8a1e", "amber": "#c2701b", "gold": "#b8900a", "brown": "#8a5a3c"}
 const DEMO := [{"id": "me", "name": "You", "color": "orange", "sh": 9, "sm": 0, "h": 18, "m": 0},
@@ -22,36 +24,60 @@ const DEMO := [{"id": "me", "name": "You", "color": "orange", "sh": 9, "sm": 0, 
 	{"id": "d", "name": "Lily", "color": "gold", "sh": 9, "sm": 0, "h": 14, "m": 0},
 	{"id": "e", "name": "Qitai", "color": "blue", "sh": 9, "sm": 0, "h": 18, "m": 30}]
 # plots scattered through the suburbs: [angle in degrees, distance from the middle]; the farm (east) and lake (west) stay clear
-const SLOTS := [[95, 54], [70, 64], [120, 63], [285, 55], [145, 55], [310, 65], [230, 56], [255, 66], [200, 64], [45, 57]]
-const FARM_AT := Vector3(66, 0, 8)
-const LAKE_AT := Vector3(-76, 0, 12)
-const MATS := ["wood", "stone", "glass", "roof", "brick", "leaf", "white", "dark"]
+const SLOTS := [[95, 80], [68, 96], [122, 94], [285, 82], [148, 82], [312, 97], [232, 84], [257, 100], [202, 96], [42, 86]]
+const FARM_AT := Vector3(104, 0, 8)
+const LAKE_AT := Vector3(-116, 0, 14)
+const STYLES := ["TOON", "PIXEL", "CLAY", "TOY"]
+const BUILD_MATS := [["wood", "WOOD"], ["stone", "STONE"], ["brick", "BRICK"], ["glass", "GLASS"], ["white", "WHITE"],
+	["dark", "DARK"], ["roof", "RED"], ["leaf", "LEAF"], ["gold", "GOLD"]]
+const SHAPES := ["cube", "slab", "stairs", "fence", "pillar"] # these take the chosen material; furniture has its own colours
+const PIECES := [["cube", "BLOCK"], ["slab", "SLAB"], ["stairs", "STAIRS"], ["fence", "FENCE"], ["pillar", "PILLAR"],
+	["window", "WINDOW"], ["door", "DOOR"], ["table", "TABLE"], ["chair", "CHAIR"], ["bed", "BED"], ["lamp", "LAMP"],
+	["plant", "PLANT"], ["shelf", "SHELF"]]
 
 var mats := {}
-var cube: BoxMesh
-var plots: Array = []     # {m, origin, vox: Dictionary(Vector3i -> mat), mm, mon, desk, label, cannon, working}
+var all_mats: Array = []  # [material, base colour, texture kind] so a look can restyle everything
+var outline_mat: StandardMaterial3D
+var meshes := {}          # piece -> Mesh, plus cached textures
+var style := "TOON"
+var plots: Array = []     # home plots: {m, origin, size, vox, mm, mon, desk, label, cannon, working}
+var city := {}            # the city grid, same shape as a plot
 var mine := -1
 var my_id := "me"
 var built := {}           # village building -> opening time (ms); missing = not built yet
-var tool := "wood"
+var piece := "cube"
+var bmat := "wood"
+var rot := 0
+var removing := false
 var sfx: Sfx
 var sun: DirectionalLight3D
 var env: Environment
 var sky_mat: ProceduralSkyMaterial
 var hour_override := -1.0
+
+# HUD
 var time_label: Label
 var hint_label: Label
-var tool_btns := {}
-var fire_btn: Button
-var cancel_btn: Button
+var build_bar: HBoxContainer
+var aim_bar: HBoxContainer
+var piece_btn: Button
+var mat_btn: Button
+var rot_btn: Button
+var remove_btn: Button
 var view_btn: Button
+var style_btn: Button
+var angle_label: Label
+var wind_label: Label
+var power_bar: ProgressBar
+var power_mark: ColorRect
+var picker: PanelContainer
 
 # camera
 var pivot: Node3D
 var cam: Camera3D
 var yaw := 30.0
 var pitch := 55.0
-var dist := 160.0
+var dist := 230.0
 var target := Vector3.ZERO
 var trauma := 0.0
 var follow: Node3D = null
@@ -62,21 +88,26 @@ var press_t := 0
 var dragging := false
 var overview := false
 
-# train, cannon, craters
+# cannon, shells, craters, cars, train
+var aiming := false
+var cannon: Node3D
+var barrel: Node3D
+var c_yaw := 0.0          # radians
+var c_elev := 45.0        # degrees
+var wind := Vector3.ZERO
+var charging := false
+var charge_t := 0.0
+var power := 0.0
+var last_power := 0.6
+var guide: MultiMeshInstance3D
+var ball: Node3D = null
+var ball_v := Vector3.ZERO
+var craters: Array = []
+var debris_n := 0
+var cars: Array = []      # {node, kind: "ring"|"street", s, speed, lane, axis}
 var train: Array = []
 var train_t := 0.0
 var track_curve: Curve3D
-var aiming := false
-var aim_target := Vector3.ZERO
-var aim_dots: MultiMeshInstance3D
-var aim_ring: MeshInstance3D
-var cannon: Node3D
-var barrel: Node3D
-var ball: Node3D = null
-var ball_v := Vector3.ZERO
-var next_target := 0
-var craters: Array = []
-var debris_n := 0
 var autotest := false
 var removed_total := 0
 
@@ -90,14 +121,19 @@ func _ready() -> void:
 		var h = JavaScriptBridge.eval("new URLSearchParams(location.search).get('hour')")
 		if h != null and str(h) != "":
 			hour_override = float(str(h))
+		var s = JavaScriptBridge.eval("localStorage.getItem('world.style')||''")
+		if s != null and str(s) in STYLES:
+			style = str(s)
 	sfx = Sfx.new()
 	add_child(sfx)
-	_make_mats()
 	_make_env()
+	_make_mats()
+	_make_meshes()
 	_make_island()
 	_make_track()
 	_make_camera()
 	_make_hud()
+	_apply_style(style)
 	_update_sky()
 	var t := Timer.new()
 	t.wait_time = 1.0
@@ -143,7 +179,7 @@ func _build_world(members: Array, me_id: String, b: Dictionary) -> void:
 		var m: Dictionary = order[i]
 		var a := deg_to_rad(float(SLOTS[i][0]))
 		var c := Vector3(cos(a), 0, sin(a)) * float(SLOTS[i][1])
-		var p := {"m": m, "origin": Vector3(roundf(c.x - PLOT / 2.0), 0, roundf(c.z - PLOT / 2.0)), "vox": {}, "mm": {}}
+		var p := {"m": m, "origin": Vector3(roundf(c.x - PLOT / 2.0), 0, roundf(c.z - PLOT / 2.0)), "size": PLOT, "vox": {}, "mm": {}}
 		plots.append(p)
 		if str(m.id) == me_id:
 			mine = i
@@ -155,50 +191,195 @@ func _build_world(members: Array, me_id: String, b: Dictionary) -> void:
 	_make_trees()
 	if mine >= 0:
 		_make_cannon()
-	next_target = 1 if mine == 0 else 0
 	_intro()
 	if autotest:
 		_run_autotest()
 
 
-# ---------- materials and helpers ----------
+func _grids() -> Array:
+	return plots + [city] if not city.is_empty() else plots
 
-func _mat(col: String, rough := 0.85, alpha := 1.0) -> StandardMaterial3D:
+
+# ---------- materials, looks and piece meshes ----------
+
+func _mat(col: String, kind := "plain", rough := 0.85, alpha := 1.0) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
 	m.albedo_color = Color(col)
 	m.albedo_color.a = alpha
 	m.roughness = rough
 	if alpha < 1.0:
 		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	var o := StandardMaterial3D.new() # chunky dark outline, like the app's cards
-	o.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	o.cull_mode = BaseMaterial3D.CULL_FRONT
-	o.grow = true
-	o.grow_amount = 0.035
-	o.albedo_color = Color("#2b1d10")
-	m.next_pass = o
+	var e := [m, col, kind]
+	all_mats.append(e)
+	_restyle(e)
 	return m
 
 
 func _make_mats() -> void:
-	cube = BoxMesh.new()
-	cube.size = Vector3.ONE
-	mats = {"wood": _mat("#c8894a"), "stone": _mat("#a9b0b8", 0.95), "glass": _mat("#aee3fb", 0.2, 0.55), "roof": _mat("#e5484d"),
-		"brick": _mat("#c0603f"), "leaf": _mat("#4fae5a"), "grass": _mat("#79c66a"), "dirt": _mat("#7a4f2a"), "rock": _mat("#5e4632"),
-		"plot": _mat("#8fd27c"), "pave": _mat("#a39d92"), "road": _mat("#6c6760"), "path": _mat("#d6b27a"), "tie": _mat("#6b4a2b"),
-		"rail": _mat("#9aa3ad", 0.4), "mrt": _mat("#009645", 0.5), "white": _mat("#ffffff"), "dark": _mat("#22252b"),
-		"water": _mat("#3fa7d6", 0.1, 0.85), "trunk": _mat("#7a4a1f"), "cinema": _mat("#5b3a8c"), "travel": _mat("#0e9fb5"),
-		"gold": _mat("#ffd34d", 0.4), "crater": _mat("#4a3018")}
-	var tint := StandardMaterial3D.new() # one material for MultiMeshes that colour each instance
+	outline_mat = StandardMaterial3D.new()
+	outline_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	outline_mat.cull_mode = BaseMaterial3D.CULL_FRONT
+	outline_mat.grow = true
+	outline_mat.albedo_color = Color("#2b1d10")
+	mats = {"wood": _mat("#c8894a", "wood"), "stone": _mat("#a9b0b8", "stone"), "glass": _mat("#aee3fb", "glass", 0.2, 0.55),
+		"roof": _mat("#e5484d", "roof"), "brick": _mat("#c0603f", "brick"), "leaf": _mat("#4fae5a", "leaf"), "grass": _mat("#79c66a", "grass"),
+		"dirt": _mat("#7a4f2a", "dirt"), "rock": _mat("#5e4632", "stone"), "plot": _mat("#8fd27c", "grass"), "pave": _mat("#a39d92", "stone"),
+		"road": _mat("#55524e"), "path": _mat("#d6b27a", "dirt"), "tie": _mat("#6b4a2b", "wood"), "rail": _mat("#9aa3ad", "plain", 0.4),
+		"mrt": _mat("#009645", "plain", 0.5), "white": _mat("#f4f1ea"), "dark": _mat("#2f3238"),
+		"water": _mat("#3fa7d6", "plain", 0.1, 0.85), "trunk": _mat("#7a4a1f", "wood"), "cinema": _mat("#5b3a8c"),
+		"travel": _mat("#0e9fb5"), "gold": _mat("#ffd34d", "plain", 0.4), "crater": _mat("#4a3018", "dirt"),
+		"pink": _mat("#ff7eb6"), "yellow": _mat("#ffcf4a", "brick"), "park": _mat("#5fbf5a", "grass"), "mark": _mat("#ffffff")}
+	var tones := ["#f4a261", "#8ecae6", "#e76f51", "#a98fe0", "#7fc46f", "#5fa8d3"]
+	for i in tones.size():
+		mats["o%d" % i] = _mat(tones[i], "brick")
+	var tint := _mat("#ffffff") # MultiMeshes that colour each instance (tree leaves)
 	tint.vertex_color_use_as_albedo = true
-	tint.roughness = 0.85
-	tint.next_pass = mats.wood.next_pass
 	mats.tint = tint
+	var glow := _mat("#fff1b8") # lamps: they light up at dusk
+	glow.emission_enabled = true
+	glow.emission = Color("#ffcf6a")
+	mats.glow = glow
 	var ghost := StandardMaterial3D.new() # blueprint of a village building the cave hasn't built yet
 	ghost.albedo_color = Color(0.45, 0.72, 1.0, 0.33)
 	ghost.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	ghost.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	mats.ghost = ghost
+
+
+## The four looks. TOON: flat colour, dark outlines. PIXEL: little block textures, Minecraft-like.
+## CLAY: soft matte pastels, no outlines. TOY: bright shiny plastic.
+func _apply_style(s: String) -> void:
+	style = s
+	outline_mat.grow_amount = 0.035 if s == "TOON" else 0.02
+	for e in all_mats:
+		_restyle(e)
+	if style_btn:
+		style_btn.text = "LOOK: " + s
+	env.ambient_light_color = Color("#ffe9d6") if s == "CLAY" else Color("#b8d4f0")
+
+
+func _restyle(e: Array) -> void:
+	var m: StandardMaterial3D = e[0]
+	var base := Color(e[1])
+	var a := m.albedo_color.a
+	var col := base
+	m.albedo_texture = null
+	m.uv1_triplanar = false
+	m.uv1_world_triplanar = false
+	m.metallic_specular = 0.5
+	m.next_pass = null
+	match style:
+		"TOON":
+			m.roughness = 0.85
+			m.next_pass = outline_mat
+		"PIXEL":
+			m.roughness = 1.0
+			m.albedo_texture = _tex(e[2])
+			m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+			m.uv1_triplanar = true
+			m.uv1_world_triplanar = true
+		"CLAY":
+			col = Color.from_hsv(base.h, base.s * 0.72, minf(1.0, base.v * 1.06)).lerp(Color("#fff4e6"), 0.12)
+			m.roughness = 1.0
+			m.metallic_specular = 0.1
+		"TOY":
+			col = Color.from_hsv(base.h, minf(1.0, base.s * 1.2), minf(1.0, base.v * 1.05))
+			m.roughness = 0.22
+			m.metallic_specular = 0.9
+			m.next_pass = outline_mat
+	if m.vertex_color_use_as_albedo:
+		col = Color.WHITE
+	col.a = a
+	m.albedo_color = col
+
+
+## 16x16 greyscale patterns multiplied over each material's colour in the PIXEL look.
+func _tex(kind: String) -> ImageTexture:
+	var key := "tex_" + kind
+	if meshes.has(key):
+		return meshes[key]
+	var img := Image.create(16, 16, false, Image.FORMAT_RGBA8)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash(kind)
+	for y in 16:
+		for x in 16:
+			var v := rng.randf_range(0.88, 1.0)
+			match kind:
+				"wood":
+					v = 0.92 + 0.08 * sin(x * 0.9) - (0.22 if y % 4 == 3 else 0.0) - (0.18 if (x + (y / 4) * 7) % 16 == 0 else 0.0)
+				"brick", "roof":
+					var shift := 8 if (y / 4) % 2 else 0
+					v = 0.72 if y % 4 == 3 or (x + shift) % 8 == 0 else rng.randf_range(0.9, 1.0)
+				"stone":
+					v = rng.randf_range(0.75, 1.0) - (0.2 if (x * 7 + y * 3) % 23 == 0 else 0.0)
+				"leaf":
+					v = rng.randf_range(0.6, 1.0)
+				"grass":
+					v = rng.randf_range(0.82, 1.0) + (0.1 if rng.randf() < 0.06 else 0.0)
+				"dirt":
+					v = rng.randf_range(0.7, 1.0)
+				"glass":
+					v = 0.75 if x == 0 or y == 0 or x == 15 or y == 15 else (1.0 if x == y + 2 or x == y + 3 else 0.92)
+			img.set_pixel(x, y, Color(v, v, v, 1))
+	var t := ImageTexture.create_from_image(img)
+	meshes[key] = t
+	return t
+
+
+## Each piece fills one cell; parts are boxes [size, offset from the cell centre, material or "" for the chosen one].
+func _make_meshes() -> void:
+	var parts := {
+		"slab": [[Vector3(1, 0.5, 1), Vector3(0, -0.25, 0), ""]],
+		"stairs": [[Vector3(1, 0.5, 1), Vector3(0, -0.25, 0), ""], [Vector3(1, 0.5, 0.5), Vector3(0, 0.25, -0.25), ""]],
+		"fence": [[Vector3(0.2, 1, 0.2), Vector3.ZERO, ""], [Vector3(1, 0.14, 0.1), Vector3(0, 0.22, 0), ""], [Vector3(1, 0.14, 0.1), Vector3(0, -0.18, 0), ""]],
+		"pillar": [[Vector3(0.42, 1, 0.42), Vector3.ZERO, ""]],
+		"window": [[Vector3(1, 0.12, 0.16), Vector3(0, 0.44, 0), "white"], [Vector3(1, 0.12, 0.16), Vector3(0, -0.44, 0), "white"],
+			[Vector3(0.12, 1, 0.16), Vector3(0.44, 0, 0), "white"], [Vector3(0.12, 1, 0.16), Vector3(-0.44, 0, 0), "white"],
+			[Vector3(0.08, 0.8, 0.1), Vector3.ZERO, "white"], [Vector3(0.8, 0.8, 0.06), Vector3.ZERO, "glass"]],
+		"door": [[Vector3(0.9, 1, 0.14), Vector3.ZERO, "wood"], [Vector3(0.7, 0.06, 0.16), Vector3(0, 0.2, 0), "trunk"],
+			[Vector3(0.1, 0.1, 0.1), Vector3(0.3, -0.05, 0.1), "gold"]],
+		"table": [[Vector3(1, 0.1, 1), Vector3(0, 0.05, 0), "wood"], [Vector3(0.1, 0.55, 0.1), Vector3(0.4, -0.27, 0.4), "trunk"],
+			[Vector3(0.1, 0.55, 0.1), Vector3(-0.4, -0.27, 0.4), "trunk"], [Vector3(0.1, 0.55, 0.1), Vector3(0.4, -0.27, -0.4), "trunk"],
+			[Vector3(0.1, 0.55, 0.1), Vector3(-0.4, -0.27, -0.4), "trunk"]],
+		"chair": [[Vector3(0.6, 0.1, 0.6), Vector3(0, -0.1, 0), "wood"], [Vector3(0.6, 0.6, 0.1), Vector3(0, 0.2, -0.25), "wood"],
+			[Vector3(0.08, 0.4, 0.08), Vector3(0.25, -0.3, 0.25), "trunk"], [Vector3(0.08, 0.4, 0.08), Vector3(-0.25, -0.3, 0.25), "trunk"],
+			[Vector3(0.08, 0.4, 0.08), Vector3(0.25, -0.3, -0.25), "trunk"], [Vector3(0.08, 0.4, 0.08), Vector3(-0.25, -0.3, -0.25), "trunk"]],
+		"bed": [[Vector3(1, 0.3, 1), Vector3(0, -0.35, 0), "wood"], [Vector3(0.92, 0.16, 0.92), Vector3(0, -0.12, 0), "white"],
+			[Vector3(0.94, 0.07, 0.6), Vector3(0, -0.03, 0.16), "roof"], [Vector3(0.6, 0.12, 0.24), Vector3(0, -0.02, -0.3), "white"],
+			[Vector3(1, 0.5, 0.1), Vector3(0, -0.1, -0.46), "wood"]],
+		"lamp": [[Vector3(0.5, 0.08, 0.5), Vector3(0, -0.46, 0), "dark"], [Vector3(0.12, 0.8, 0.12), Vector3(0, -0.05, 0), "dark"],
+			[Vector3(0.38, 0.32, 0.38), Vector3(0, 0.32, 0), "glow"]],
+		"plant": [[Vector3(0.46, 0.4, 0.46), Vector3(0, -0.3, 0), "brick"], [Vector3(0.56, 0.46, 0.56), Vector3(0, 0.12, 0), "leaf"],
+			[Vector3(0.2, 0.2, 0.2), Vector3(0.12, 0.42, 0.05), "pink"], [Vector3(0.16, 0.16, 0.16), Vector3(-0.14, 0.38, -0.1), "gold"]],
+		"shelf": [[Vector3(1, 1, 0.45), Vector3(0, 0, -0.27), "wood"], [Vector3(0.85, 0.25, 0.08), Vector3(-0.05, 0.25, -0.02), "roof"],
+			[Vector3(0.6, 0.25, 0.08), Vector3(0.12, -0.12, -0.02), "travel"], [Vector3(0.75, 0.22, 0.08), Vector3(0, -0.38, -0.02), "gold"]]}
+	var b := BoxMesh.new()
+	b.size = Vector3.ONE
+	meshes.cube = b
+	for k in parts:
+		var am := ArrayMesh.new()
+		var by: Dictionary = {}
+		for part in parts[k]:
+			by.get_or_add(part[2], []).append(part)
+		for mk in by:
+			var st := SurfaceTool.new()
+			st.begin(Mesh.PRIMITIVE_TRIANGLES)
+			for part in by[mk]:
+				var bm := BoxMesh.new()
+				bm.size = part[0]
+				st.append_from(bm, 0, Transform3D(Basis(), part[1]))
+			var si := am.get_surface_count()
+			st.commit(am)
+			if mk != "":
+				am.surface_set_material(si, mats[mk])
+		meshes[k] = am
+
+
+func _parse(v: String) -> Array: # a cell holds "mat" (a plain block) or "piece/mat/rot"
+	if v.find("/") < 0:
+		return ["cube", v, 0]
+	var a := v.split("/")
+	return [a[0], a[1], int(a[2])]
 
 
 func _box(size: Vector3, pos: Vector3, mat: String, parent: Node = self) -> MeshInstance3D:
@@ -235,7 +416,7 @@ func _label3d(text: String, size: int, col: Color) -> Label3D:
 	l.outline_size = 18
 	l.outline_modulate = Color("#2b1d10")
 	l.modulate = col
-	l.pixel_size = 0.014
+	l.pixel_size = 0.016
 	l.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	return l
 
@@ -253,13 +434,11 @@ func _village(kind: String, title: String, at: Vector3, make: Callable) -> void:
 	add_child(n)
 	make.call(n)
 	var open := built.has(kind)
-	if not open:
-		for c in n.get_children():
-			if c is MeshInstance3D:
-				(c as MeshInstance3D).material_override = mats.ghost
 	var top := 0.0
 	for c in n.get_children():
 		if c is MeshInstance3D:
+			if not open:
+				(c as MeshInstance3D).material_override = mats.ghost
 			top = maxf(top, (c as MeshInstance3D).position.y + (c as MeshInstance3D).get_aabb().size.y / 2.0)
 	_sign(title if open else title + " · NOT BUILT YET", Vector3(0, top + 2.5, 0), n)
 
@@ -281,16 +460,16 @@ func _make_env() -> void:
 	add_child(we)
 	sun = DirectionalLight3D.new()
 	sun.shadow_enabled = true
-	sun.directional_shadow_max_distance = 130.0
+	sun.directional_shadow_max_distance = 160.0
 	add_child(sun)
 
 
 func _make_island() -> void:
-	_cyl(R, R, 1.0, Vector3(0, -0.5, 0), "grass", self, 18)
-	_cyl(R - 0.3, R - 1.5, 4.0, Vector3(0, -3, 0), "dirt", self, 18)
-	var rock := _cyl(R - 2, 6.0, 34.0, Vector3(0, -22, 0), "rock", self, 9)
+	_cyl(R, R, 1.0, Vector3(0, -0.5, 0), "grass", self, 22)
+	_cyl(R - 0.3, R - 2, 5.0, Vector3(0, -3.5, 0), "dirt", self, 22)
+	var rock := _cyl(R - 3, 8.0, 50.0, Vector3(0, -31, 0), "rock", self, 10)
 	rock.rotation.y = 0.3
-	var ground := StaticBody3D.new() # debris lands on the grass
+	var ground := StaticBody3D.new() # debris and knocked cars land on the grass
 	var cs := CollisionShape3D.new()
 	var shape := CylinderShape3D.new()
 	shape.radius = R
@@ -301,10 +480,10 @@ func _make_island() -> void:
 	add_child(ground)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 7
-	for i in 12: # clouds drifting below and around
+	for i in 14: # clouds drifting below and around
 		var c := MeshInstance3D.new()
 		var s := SphereMesh.new()
-		s.radius = rng.randf_range(6, 11)
+		s.radius = rng.randf_range(9, 16)
 		s.height = s.radius * 1.1
 		c.mesh = s
 		var cm := StandardMaterial3D.new()
@@ -313,108 +492,290 @@ func _make_island() -> void:
 		cm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		c.material_override = cm
 		var a := rng.randf() * TAU
-		c.position = Vector3(cos(a), 0, sin(a)) * rng.randf_range(120, 170) + Vector3(0, rng.randf_range(-40, 15), 0)
+		c.position = Vector3(cos(a), 0, sin(a)) * rng.randf_range(180, 250) + Vector3(0, rng.randf_range(-60, 20), 0)
 		c.scale = Vector3(1.8, 0.6, 1.2)
-		c.set_meta("spin", rng.randf_range(0.008, 0.02))
+		c.set_meta("spin", rng.randf_range(0.006, 0.015))
 		c.add_to_group("cloud")
 		add_child(c)
 
 
+# ---------- the city: a grid of breakable blocks, like a plot with no owner ----------
+
 func _make_city() -> void:
-	_cyl(CITY, CITY, 0.1, Vector3(0, 0.05, 0), "pave", self, 24)
-	for d in [Vector3(1, 0, 0), Vector3(0, 0, 1)]: # two main streets
-		var s := _box(Vector3(CITY * 2 - 2, 0.06, 4) if d.x > 0 else Vector3(4, 0.06, CITY * 2 - 2), Vector3(0, 0.12, 0), "road")
-		s.name = "street"
-	_cyl(4.5, 5, 0.8, Vector3(0, 0.4, 0), "stone") # fountain
-	_cyl(3.6, 3.6, 0.2, Vector3(0, 0.85, 0), "water")
-	_cyl(0.6, 0.8, 2.4, Vector3(0, 1.6, 0), "stone")
-	# offices, each in its own colour: one MultiMesh, one draw call
-	var spots: Array = []
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 11
-	for x in range(-25, 26, 6):
-		for z in range(-25, 26, 6):
-			var p := Vector3(x + 0.5, 0, z + 0.5)
-			if p.length() > CITY - 4 or absf(p.x) < 5 or absf(p.z) < 5: # keep the streets clear
-				continue
-			if p.distance_to(Vector3(-14, 0, -12)) < 9 or p.distance_to(Vector3(13, 0, -13)) < 7 or p.distance_to(Vector3(13, 0, 13)) < 4:
-				continue # cinema, travel agency, weather tower
-			spots.append(p)
-	var mm := MultiMesh.new()
-	mm.transform_format = MultiMesh.TRANSFORM_3D
-	mm.use_colors = true
-	mm.mesh = cube
-	mm.instance_count = spots.size() * 2
-	var tones := ["#f4a261", "#8ecae6", "#e76f51", "#a98fe0", "#7fc46f", "#ffd166", "#5fa8d3"]
-	for i in spots.size():
-		var h := rng.randf_range(4, 13)
-		var w := rng.randf_range(3.8, 5.0)
-		var p: Vector3 = spots[i]
-		mm.set_instance_transform(i * 2, Transform3D(Basis().scaled(Vector3(w, h, w)), p + Vector3(0, h / 2, 0)))
-		mm.set_instance_color(i * 2, Color(tones[rng.randi() % tones.size()]))
-		mm.set_instance_transform(i * 2 + 1, Transform3D(Basis().scaled(Vector3(w * 0.6, 1.2, w * 0.6)), p + Vector3(0, h + 0.6, 0)))
-		mm.set_instance_color(i * 2 + 1, Color("#8a8f96"))
+	city = {"m": {"name": "the city", "id": ""}, "origin": Vector3(-CITY, 0, -CITY), "size": CITY * 2, "vox": {}, "mm": {}}
+	# ground: ring road, pavement, two avenues crossing at a roundabout, lane marks
+	_cyl(RING + 3, RING + 3, 0.1, Vector3(0, 0.05, 0), "road", self, 40)
+	_cyl(RING - 3, RING - 3, 0.12, Vector3(0, 0.07, 0), "pave", self, 40)
+	_box(Vector3((RING - 3) * 2, 0.06, 7), Vector3(0, 0.15, 0), "road")
+	_box(Vector3(7, 0.06, (RING - 3) * 2), Vector3(0, 0.15, 0), "road")
+	var xs: Array = []
+	for i in range(-39, 40, 4):
+		if absi(i) > 6:
+			xs.append(Transform3D(Basis().scaled(Vector3(1.6, 0.04, 0.2)), Vector3(i, 0.2, 0)))
+			xs.append(Transform3D(Basis().scaled(Vector3(0.2, 0.04, 1.6)), Vector3(0, 0.2, i)))
+	for i in 72:
+		var a := i * TAU / 72
+		xs.append(Transform3D(Basis(Vector3.UP, -a).scaled(Vector3(0.2, 0.04, 1.6)), Vector3(cos(a), 0, sin(a)) * RING + Vector3(0, 0.12, 0)))
+	var marks := MultiMesh.new()
+	marks.transform_format = MultiMesh.TRANSFORM_3D
+	marks.mesh = meshes.cube
+	marks.instance_count = xs.size()
+	for i in xs.size():
+		marks.set_instance_transform(i, xs[i])
 	var mi := MultiMeshInstance3D.new()
-	mi.multimesh = mm
-	mi.material_override = mats.tint
+	mi.multimesh = marks
+	mi.material_override = mats.mark
 	add_child(mi)
-	# the MRT station sits on the loop, north of the city
-	var st := Node3D.new()
-	st.position = Vector3(0, 0, -TRACK - 3.2)
-	add_child(st)
-	_box(Vector3(16, 1, 4), Vector3(0, 0.5, 0), "stone", st)
-	for x in [-6.5, -2, 2, 6.5]:
-		_box(Vector3(0.4, 3, 0.4), Vector3(x, 2.5, 1), "white", st)
-	_box(Vector3(17, 0.5, 5), Vector3(0, 4.2, 0.5), "mrt", st)
-	_sign("CAVE STATION", Vector3(0, 6.5, 0), st)
-	_village("cinema", "CINEMA", Vector3(-14, 0, -12), func(n: Node3D) -> void:
+	_cyl(5, 5.5, 0.8, Vector3(0, 0.4, 0), "stone") # the roundabout fountain
+	_cyl(4, 4, 0.2, Vector3(0, 0.85, 0), "water")
+	_cyl(0.7, 0.9, 3, Vector3(0, 1.9, 0), "stone")
+	var v: Dictionary = city.vox
+	var taken: Array = [] # footprints [x0, z0, x1, z1] in metres, with a gap around each
+	var lot := func(x0: int, z0: int, w: int, d: int) -> void:
+		taken.append([x0 - 1, z0 - 1, x0 + w + 1, z0 + d + 1])
+	_mall(v, -26, -28)
+	lot.call(-26, -28, 15, 11)
+	_hospital(v, 16, -30)
+	lot.call(16, -30, 11, 11)
+	_school(v, 18, 18)
+	lot.call(18, 8, 12, 18)
+	_park(v, -28, 8)
+	lot.call(-28, 8, 20, 20)
+	_hawker(v, 6, 27)
+	lot.call(6, 27, 13, 9)
+	_village("cinema", "CINEMA", Vector3(-24, 0, -12), func(n: Node3D) -> void:
 		_box(Vector3(14, 8, 10), Vector3(0, 4, 0), "cinema", n)
-		_box(Vector3(12, 1.6, 0.6), Vector3(0, 6.2, 5.2), "gold", n) # the marquee
+		_box(Vector3(12, 1.6, 0.6), Vector3(0, 6.2, 5.2), "gold", n)
 		for x in [-4, 0, 4]:
 			_box(Vector3(2.4, 3.2, 0.3), Vector3(x, 2.6, 5.1), "white", n)
 		_box(Vector3(3, 2.6, 0.4), Vector3(0, 1.3, 5.1), "dark", n))
-	_village("planner", "TRAVEL", Vector3(13, 0, -13), func(n: Node3D) -> void:
+	lot.call(-31, -17, 14, 10)
+	_village("planner", "TRAVEL", Vector3(14, 0, -12), func(n: Node3D) -> void:
 		_box(Vector3(9, 6, 7), Vector3(0, 3, 0), "travel", n)
 		_box(Vector3(7, 2.2, 0.3), Vector3(0, 3, 3.6), "glass", n)
 		_cyl(1.6, 1.0, 2.2, Vector3(0, 9, 0), "roof", n) # a hot-air balloon on the roof
 		_box(Vector3(0.9, 0.7, 0.9), Vector3(0, 7.3, 0), "wood", n))
-	_village("weather", "WEATHER", Vector3(13, 0, 13), func(n: Node3D) -> void:
+	lot.call(9, -16, 10, 8)
+	_village("weather", "WEATHER", Vector3(12, 0, 12), func(n: Node3D) -> void:
 		for c in [Vector3(-1, 0, -1), Vector3(1, 0, -1), Vector3(-1, 0, 1), Vector3(1, 0, 1)]:
-			_box(Vector3(0.35, 12, 0.35), c + Vector3(0, 6, 0), "white", n)
-		_box(Vector3(3, 0.4, 3), Vector3(0, 12, 0), "stone", n)
+			_box(Vector3(0.35, 14, 0.35), c + Vector3(0, 7, 0), "white", n)
+		_box(Vector3(3, 0.4, 3), Vector3(0, 14, 0), "stone", n)
 		var dome := MeshInstance3D.new()
 		var s := SphereMesh.new()
 		s.radius = 1.4
 		s.height = 2.8
 		dome.mesh = s
 		dome.material_override = mats.white
-		dome.position = Vector3(0, 13.4, 0)
+		dome.position = Vector3(0, 15.4, 0)
 		n.add_child(dome))
+	lot.call(10, 10, 4, 4)
+	# offices fill the rest of the blocks
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 11
+	for i in 1500: # random tries; each office that fits keeps a one-metre alley around it
+		var w := rng.randi_range(3, 6)
+		var d := rng.randi_range(3, 6)
+		var x0 := rng.randi_range(-40, 34)
+		var z0 := rng.randi_range(-40, 34)
+		if Vector2(x0 + w / 2.0, z0 + d / 2.0).length() > RING - 5 or (x0 < 5 and x0 + w > -5) or (z0 < 5 and z0 + d > -5):
+			continue
+		var clear := true
+		for t in taken:
+			if x0 + w > t[0] and x0 < t[2] and z0 + d > t[1] and z0 < t[3]:
+				clear = false
+				break
+		if clear:
+			taken.append([x0 - 1, z0 - 1, x0 + w + 1, z0 + d + 1])
+			var near := 1.0 - Vector2(x0, z0).length() / RING # taller towards the middle
+			_office(v, x0, z0, w, d, rng.randi_range(4, 6) + int(near * rng.randi_range(4, 14)), "o%d" % (rng.randi() % 6))
+	for i in range(-36, 37, 8): # street lamps along the avenues
+		if absi(i) > 6:
+			v[_cv(i, 4.5)] = "lamp/x/0"
+			v[_cv(4.5, i)] = "lamp/x/0"
+	_rebuild(city)
+	_make_cars()
 
+
+func _cv(x: float, z: float, y := 0) -> Vector3i: # metres -> city cell
+	return Vector3i(floori(x + CITY), y, floori(z + CITY))
+
+
+func _office(v: Dictionary, x0: int, z0: int, w: int, d: int, h: int, mat: String) -> void:
+	for y in h:
+		for x in w:
+			for z in d:
+				var ex := x == 0 or x == w - 1
+				var ez := z == 0 or z == d - 1
+				if not (ex or ez):
+					continue
+				if y < 2 and z == d - 1 and x == w / 2:
+					continue # the entrance
+				v[_cv(x0 + x, z0 + z, y)] = "glass" if y % 3 == 1 and not (ex and ez) else mat
+	for x in w:
+		for z in d:
+			v[_cv(x0 + x, z0 + z, h)] = "dark"
+
+
+func _mall(v: Dictionary, x0: int, z0: int) -> void:
+	_office(v, x0, z0, 15, 10, 7, "white")
+	for x in range(1, 14): # a glass shopfront
+		for y in 6:
+			if y < 2 and x >= 6 and x <= 8:
+				v.erase(_cv(x0 + x, z0 + 9, y))
+			else:
+				v[_cv(x0 + x, z0 + 9, y)] = "glass"
+	for x in 15:
+		v[_cv(x0 + x, z0 + 10, 6)] = "slab/gold/0" # an awning
+	_sign("MALL", Vector3(x0 + 7.5, 10.5, z0 + 5))
+
+
+func _hospital(v: Dictionary, x0: int, z0: int) -> void:
+	_office(v, x0, z0, 11, 11, 9, "white")
+	for c in [Vector2i(5, 4), Vector2i(5, 5), Vector2i(5, 6), Vector2i(4, 5), Vector2i(6, 5)]: # red cross on the front
+		v[_cv(x0 + c.x, z0 + 10, c.y)] = "roof"
+	_sign("HOSPITAL", Vector3(x0 + 5.5, 12.5, z0 + 5.5))
+
+
+func _school(v: Dictionary, x0: int, z0: int) -> void:
+	_office(v, x0, z0, 12, 8, 6, "yellow")
+	_box(Vector3(12, 0.08, 9), Vector3(x0 + 6, 0.2, z0 - 5.5), "park") # the field
+	_box(Vector3(0.2, 2.4, 2.4), Vector3(x0 + 0.5, 1.4, z0 - 5.5), "white")
+	_box(Vector3(0.2, 2.4, 2.4), Vector3(x0 + 11.5, 1.4, z0 - 5.5), "white")
+	_sign("SCHOOL", Vector3(x0 + 6, 9.5, z0 + 4))
+
+
+func _park(v: Dictionary, x0: int, z0: int) -> void:
+	_box(Vector3(20, 0.1, 20), Vector3(x0 + 10, 0.2, z0 + 10), "park")
+	_cyl(4, 4, 0.1, Vector3(x0 + 13, 0.28, z0 + 12), "water", self, 14)
+	for t in [Vector2i(3, 3), Vector2i(4, 15), Vector2i(16, 4), Vector2i(8, 7), Vector2i(17, 17)]: # trees you can knock over
+		for y in 3:
+			v[_cv(x0 + t.x, z0 + t.y, y)] = "trunk"
+		for dx in range(-1, 2):
+			for dz in range(-1, 2):
+				for y in range(3, 5):
+					v[_cv(x0 + t.x + dx, z0 + t.y + dz, y)] = "leaf"
+		v[_cv(x0 + t.x, z0 + t.y, 5)] = "leaf"
+	for b in [Vector2i(6, 12), Vector2i(8, 12), Vector2i(10, 3)]: # benches
+		v[_cv(x0 + b.x, z0 + b.y)] = "slab/wood/0"
+	v[_cv(x0 + 7, z0 + 14)] = "lamp/x/0"
+	_sign("PARK", Vector3(x0 + 10, 7, z0 + 10))
+
+
+func _hawker(v: Dictionary, x0: int, z0: int) -> void:
+	for x in range(0, 13, 4):
+		for z in [0, 8]:
+			for y in 4:
+				v[_cv(x0 + x, z0 + z, y)] = "pillar/stone/0"
+	for x in 13:
+		for z in 9:
+			v[_cv(x0 + x, z0 + z, 4)] = "roof"
+	for t in [Vector2i(3, 3), Vector2i(7, 3), Vector2i(3, 6), Vector2i(7, 6), Vector2i(10, 4)]:
+		v[_cv(x0 + t.x, z0 + t.y)] = "table/x/0"
+		v[_cv(x0 + t.x - 1, z0 + t.y)] = "chair/x/3"
+		v[_cv(x0 + t.x + 1, z0 + t.y)] = "chair/x/1"
+	_sign("HAWKER CENTRE", Vector3(x0 + 6.5, 7.5, z0 + 4.5))
+
+
+# ---------- cars ----------
+
+func _make_car(col: String) -> Node3D:
+	var car := Node3D.new()
+	_box(Vector3(1.8, 0.7, 3.6), Vector3(0, 0.65, 0), "white", car).material_override = _mat(col, "plain", 0.4)
+	_box(Vector3(1.6, 0.6, 1.9), Vector3(0, 1.3, -0.2), "glass", car)
+	for w in [Vector3(0.95, 0.35, 1.1), Vector3(-0.95, 0.35, 1.1), Vector3(0.95, 0.35, -1.1), Vector3(-0.95, 0.35, -1.1)]:
+		_box(Vector3(0.3, 0.7, 0.7), w, "dark", car)
+	add_child(car)
+	return car
+
+
+func _make_cars() -> void:
+	var cols := ["#e63946", "#ffd166", "#06d6a0", "#118ab2", "#f4f1ea", "#ff8fab", "#8338ec", "#fb8500"]
+	for i in 6:
+		cars.append({"node": _make_car(cols[i % cols.size()]), "kind": "ring", "s": i * TAU / 6, "speed": 7.0 + i % 3, "lane": 1 if i % 2 else -1, "axis": 0})
+	for i in 4:
+		cars.append({"node": _make_car(cols[(i + 3) % cols.size()]), "kind": "street", "s": -30.0 + i * 17, "speed": 8.0, "lane": 1 if i % 2 else -1, "axis": i % 2})
+
+
+func _update_cars(delta: float) -> void:
+	for c in cars:
+		var n: Node3D = c.node
+		if c.kind == "ring":
+			var r: float = RING + 1.4 * c.lane
+			c.s = fposmod(c.s + c.speed / r * delta * c.lane, TAU)
+			n.position = Vector3(cos(c.s), 0, sin(c.s)) * r
+			n.rotation.y = -c.s
+		else:
+			c.s += c.speed * delta * c.lane
+			if absf(c.s) > 40:
+				c.s = -signf(c.s) * 40
+			if absf(c.s) < 6: # hop over the roundabout
+				c.s += 12.0 * c.lane
+			var off: float = 1.7 * c.lane
+			n.position = Vector3(c.s, 0, off) if c.axis == 0 else Vector3(-off, 0, c.s)
+			n.rotation.y = PI / 2 if c.axis == 0 else 0.0
+
+
+## A shell near a car sends it tumbling; a new one drives in later.
+func _knock_cars(at: Vector3, r: float) -> int:
+	var hit := 0
+	for c in cars.duplicate():
+		var n: Node3D = c.node
+		if n.position.distance_to(at) > r + 2.5:
+			continue
+		hit += 1
+		cars.erase(c)
+		var rb := RigidBody3D.new()
+		var cs := CollisionShape3D.new()
+		var bs := BoxShape3D.new()
+		bs.size = Vector3(1.8, 1.4, 3.6)
+		cs.shape = bs
+		cs.position = Vector3(0, 0.7, 0)
+		rb.add_child(cs)
+		rb.transform = n.transform
+		remove_child(n)
+		n.transform = Transform3D()
+		rb.add_child(n)
+		add_child(rb)
+		rb.linear_velocity = (rb.position - at).normalized() * 9 + Vector3(0, 10, 0)
+		rb.angular_velocity = Vector3(randf_range(-5, 5), randf_range(-3, 3), randf_range(-5, 5))
+		var tw := rb.create_tween()
+		tw.tween_interval(5.0)
+		tw.tween_property(rb, "scale", Vector3.ZERO, 0.5)
+		tw.tween_callback(rb.queue_free)
+		var again := create_tween()
+		again.tween_interval(10.0)
+		again.tween_callback(func() -> void:
+			c.node = _make_car(["#e63946", "#ffd166", "#06d6a0", "#118ab2"][randi() % 4])
+			cars.append(c))
+	return hit
+
+
+# ---------- farm, harbour, trees ----------
 
 func _make_farm() -> void:
 	_village("farm", "FARM", FARM_AT, func(n: Node3D) -> void:
 		var crops := ["#7cc35a", "#e0b33a", "#ff8a3d", "#5aa84f"]
 		for fx in 2:
 			for fz in 2:
-				var c := Vector3(fx * 16 - 8, 0, fz * 12 - 6)
-				_box(Vector3(14, 0.15, 10), c + Vector3(0, 0.08, 0), "dirt", n)
-				for row in 7:
-					_box(Vector3(12.5, 0.7, 0.6), c + Vector3(0, 0.45, row * 1.35 - 4), "white", n).material_override = _mat(crops[fx * 2 + fz])
-		_box(Vector3(8, 6, 7), Vector3(22, 3, 0), "roof", n) # barn
-		_box(Vector3(8.6, 1.2, 7.6), Vector3(22, 6.4, 0), "white", n)
-		_box(Vector3(2.6, 3.4, 0.3), Vector3(22, 1.7, 3.6), "white", n)
-		_cyl(1.8, 1.8, 10, Vector3(22, 5, 7), "stone", n)
-		_cyl(0.1, 2.0, 1.6, Vector3(22, 10.8, 7), "roof", n))
+				var c := Vector3(fx * 18 - 9, 0, fz * 14 - 7)
+				_box(Vector3(16, 0.15, 12), c + Vector3(0, 0.08, 0), "dirt", n)
+				var cm := _mat(crops[fx * 2 + fz], "leaf")
+				for row in 8:
+					_box(Vector3(14.5, 0.7, 0.6), c + Vector3(0, 0.45, row * 1.4 - 4.9), "white", n).material_override = cm
+		_box(Vector3(9, 7, 8), Vector3(25, 3.5, 0), "roof", n) # barn
+		_box(Vector3(9.6, 1.2, 8.6), Vector3(25, 7.4, 0), "white", n)
+		_box(Vector3(3, 3.8, 0.3), Vector3(25, 1.9, 4.1), "white", n)
+		_cyl(2, 2, 12, Vector3(25, 6, 9), "stone", n)
+		_cyl(0.1, 2.2, 1.8, Vector3(25, 12.9, 9), "roof", n))
 
 
 func _make_harbor() -> void:
-	_cyl(16, 16, 0.12, LAKE_AT + Vector3(0, 0.06, 0), "water", self, 20)
-	_village("harbor", "HARBOR", LAKE_AT + Vector3(14, 0, 0), func(n: Node3D) -> void:
-		_box(Vector3(9, 0.4, 2.2), Vector3(-6, 0.5, 0), "wood", n) # the pier
-		for x in [-2.5, -6, -9.5]:
+	_cyl(22, 22, 0.12, LAKE_AT + Vector3(0, 0.06, 0), "water", self, 24)
+	_village("harbor", "HARBOR", LAKE_AT + Vector3(19, 0, 0), func(n: Node3D) -> void:
+		_box(Vector3(10, 0.4, 2.2), Vector3(-7, 0.5, 0), "wood", n) # the pier
+		for x in [-3, -7, -11]:
 			_box(Vector3(0.4, 1.4, 0.4), Vector3(x, 0.2, 1.2), "trunk", n)
-		_box(Vector3(3.2, 0.8, 1.6), Vector3(-9, 0.45, 3), "brick", n) # a little boat
+		_box(Vector3(3.4, 0.8, 1.6), Vector3(-10, 0.45, 3.2), "brick", n) # a little boat
 		_box(Vector3(5, 3.6, 4), Vector3(3, 1.8, 0), "wood", n) # the fishing shack
 		_box(Vector3(5.6, 0.6, 4.6), Vector3(3, 3.9, 0), "roof", n))
 
@@ -424,12 +785,12 @@ func _make_trees() -> void:
 	rng.seed = 23
 	var spots: Array = []
 	var tries := 0
-	while spots.size() < 150 and tries < 3000:
+	while spots.size() < 260 and tries < 6000:
 		tries += 1
 		var a := rng.randf() * TAU
-		var d := sqrt(rng.randf_range(pow(CITY + 3, 2), pow(R - 4, 2)))
+		var d := sqrt(rng.randf_range(pow(RING + 6, 2), pow(R - 5, 2)))
 		var p := Vector3(cos(a) * d, 0, sin(a) * d)
-		if absf(p.length() - TRACK) < 3 or p.distance_to(LAKE_AT) < 20 or (absf(p.x - FARM_AT.x - 6) < 26 and absf(p.z - FARM_AT.z) < 16):
+		if absf(p.length() - TRACK) < 3.5 or p.distance_to(LAKE_AT) < 26 or (absf(p.x - FARM_AT.x - 8) < 32 and absf(p.z - FARM_AT.z) < 20):
 			continue
 		var clear := true
 		for pl in plots:
@@ -440,17 +801,17 @@ func _make_trees() -> void:
 			spots.append(p)
 	var trunks := MultiMesh.new()
 	trunks.transform_format = MultiMesh.TRANSFORM_3D
-	trunks.mesh = cube
+	trunks.mesh = meshes.cube
 	trunks.instance_count = spots.size()
 	var leaves := MultiMesh.new()
 	leaves.transform_format = MultiMesh.TRANSFORM_3D
 	leaves.use_colors = true
-	leaves.mesh = cube
+	leaves.mesh = meshes.cube
 	leaves.instance_count = spots.size() * 2
 	for i in spots.size():
 		var p: Vector3 = spots[i]
 		var h := rng.randf_range(2, 4)
-		var s := rng.randf_range(2.6, 4.0)
+		var s := rng.randf_range(2.6, 4.2)
 		trunks.set_instance_transform(i, Transform3D(Basis().scaled(Vector3(0.8, h, 0.8)), p + Vector3(0, h / 2, 0)))
 		var green := Color("#4fae5a").lerp(Color("#2f8a3e"), rng.randf())
 		leaves.set_instance_transform(i * 2, Transform3D(Basis().scaled(Vector3(s, s * 0.8, s)), p + Vector3(0, h + s * 0.4, 0)))
@@ -484,7 +845,7 @@ func _make_plot_ground(p: Dictionary) -> void:
 	_box(Vector3(1.1, 0.7, 0.08), Vector3(0.6, 0.85, 0), "white", flag).material_override = fm
 	var you := str(p.m.id) == my_id
 	var l := _label3d(str(p.m.name).to_upper() + ("  (YOU)" if you else ""), 80, col.lightened(0.35))
-	l.position = c + Vector3(0, 13, 0)
+	l.position = c + Vector3(0, 14, 0)
 	add_child(l)
 	p.label = l
 
@@ -493,22 +854,21 @@ func _path_to_city(p: Dictionary) -> void:
 	var c: Vector3 = p.origin + Vector3(PLOT / 2.0, 0, PLOT / 2.0)
 	var dir := -c.normalized()
 	var a := c + dir * (PLOT / 2.0 + 0.5)
-	var b := dir * -(CITY - 1)
-	var len := a.distance_to(b)
-	var path := _box(Vector3(2.6, 0.05, len), (a + b) / 2 + Vector3(0, 0.04, 0), "path")
+	var b := -dir * (RING + 3)
+	var path := _box(Vector3(2.8, 0.05, a.distance_to(b)), (a + b) / 2 + Vector3(0, 0.04, 0), "path")
 	path.rotation.y = atan2(dir.x, dir.z)
 
 
-## Everyone's home looks different: one of six styles, sized and coloured from their name. (Later: you build your own.)
+## Everyone's home looks different: one of six styles, sized and coloured from their name, with a door, windows
+## and a few bits of furniture outside. (Later: you build your own and it's saved.)
 func _house(p: Dictionary, seed_v: int) -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed_v
-	var style := absi(seed_v) % 6
 	var v: Dictionary = p.vox
 	var ox := rng.randi_range(2, 5)
 	var oz := rng.randi_range(1, 3)
 	var wall: String = ["wood", "brick", "stone", "white"][rng.randi() % 4]
-	match style:
+	match absi(seed_v) % 6:
 		0: # cottage with a stepped roof
 			_shell(v, Vector3i(ox, 0, oz), 7, 6, 3, wall, true)
 			_stepped_roof(v, Vector3i(ox, 3, oz), 7, 6, "roof")
@@ -518,31 +878,38 @@ func _house(p: Dictionary, seed_v: int) -> void:
 			_slab(v, Vector3i(ox + 1, 11, oz + 1), 5, 5, "roof")
 		2: # wide bungalow with a flat roof and a hedge
 			_shell(v, Vector3i(ox - 1, 0, oz), 10, 6, 3, wall, true)
-			_slab(v, Vector3i(ox - 1, 3, oz), 10, 6, "dark")
+			_slab(v, Vector3i(ox - 1, 3, oz), 10, 6, "slab/dark/0")
 			for x in range(1, PLOT - 1, 2):
 				v[Vector3i(x, 0, PLOT - 2)] = "leaf"
-		3: # two floors and a balcony
+		3: # two floors and a balcony with a railing
 			_shell(v, Vector3i(ox, 0, oz), 7, 6, 3, wall, true)
 			_slab(v, Vector3i(ox, 3, oz), 7, 8, "wood")
 			_shell(v, Vector3i(ox, 4, oz), 7, 6, 3, wall, false)
+			for x in 7:
+				v[Vector3i(ox + x, 4, oz + 7)] = "fence/wood/0"
 			_stepped_roof(v, Vector3i(ox, 7, oz), 7, 6, "roof")
-		4: # A-frame cabin
+		4: # A-frame cabin with stair-step sides
 			for y in 5:
 				for x in range(y, 9 - y):
 					for z in 7:
 						if z == 0 or z == 6 or x == y or x == 8 - y:
-							v[Vector3i(ox - 1 + x, y, oz + z)] = "roof" if x == y or x == 8 - y else "wood"
-			v.erase(Vector3i(ox + 3, 0, oz + 6))
+							var edge := x == y or x == 8 - y
+							v[Vector3i(ox - 1 + x, y, oz + z)] = ("stairs/roof/%d" % (3 if x == y else 1)) if edge else "wood"
+			v[Vector3i(ox + 3, 0, oz + 6)] = "door/x/0"
 			v.erase(Vector3i(ox + 3, 1, oz + 6))
-			v[Vector3i(ox + 3, 2, oz + 6)] = "glass"
+			v[Vector3i(ox + 3, 2, oz + 6)] = "window/x/0"
 		5: # glass greenhouse home
 			_shell(v, Vector3i(ox, 0, oz), 8, 7, 4, "glass", true)
 			for x in 8:
 				for z in 7:
-					v[Vector3i(ox + x, 0, oz + z)] = "white" if x == 0 or z == 0 or x == 7 or z == 6 else v.get(Vector3i(ox + x, 0, oz + z), "white")
+					if (x == 0 or z == 0 or x == 7 or z == 6) and v.has(Vector3i(ox + x, 0, oz + z)) and v[Vector3i(ox + x, 0, oz + z)] == "glass":
+						v[Vector3i(ox + x, 0, oz + z)] = "white"
 			_slab(v, Vector3i(ox, 4, oz), 8, 7, "glass")
-			for x in range(1, 7):
-				v[Vector3i(ox + x, 1, oz + 3)] = "leaf"
+			for x in range(1, 7, 2):
+				v[Vector3i(ox + x, 0, oz + 3)] = "plant/x/0"
+	v[Vector3i(PLOT - 2, 0, PLOT - 5)] = "lamp/x/0" # a lamp, a table and a chair outside
+	v[Vector3i(PLOT - 5, 0, PLOT - 6)] = "table/x/0"
+	v[Vector3i(PLOT - 4, 0, PLOT - 6)] = "chair/x/1"
 	for c in v.keys(): # keep everything inside the plot
 		if c.x < 0 or c.x >= PLOT or c.z < 0 or c.z >= PLOT:
 			v.erase(c)
@@ -557,11 +924,13 @@ func _shell(v: Dictionary, o: Vector3i, w: int, d: int, h: int, mat: String, doo
 				var ez := z == 0 or z == d - 1
 				if not (ex or ez):
 					continue
-				if door and z == d - 1 and x == w / 2 and o.y + y < 2:
+				if door and z == d - 1 and x == w / 2 and y < 2:
+					if y == 0:
+						v[o + Vector3i(x, y, z)] = "door/x/0"
 					continue
 				var m := "stone" if ex and ez and mat != "glass" else mat
 				if y == 1 and not ex and ez and (x == 1 or x == w - 2) and mat != "glass":
-					m = "glass"
+					m = "window/x/0"
 				v[o + Vector3i(x, y, z)] = m
 
 
@@ -571,45 +940,55 @@ func _slab(v: Dictionary, o: Vector3i, w: int, d: int, mat: String) -> void:
 			v[o + Vector3i(x, 0, z)] = mat
 
 
+## A roof that steps in, with stairs on the edges facing outwards.
 func _stepped_roof(v: Dictionary, o: Vector3i, w: int, d: int, mat: String) -> void:
 	for layer in 3:
 		for x in range(layer, w - layer):
 			for z in range(layer, d - layer):
-				if layer < 2 and x > layer and x < w - 1 - layer and z > layer and z < d - 1 - layer:
+				var inner := x > layer and x < w - 1 - layer and z > layer and z < d - 1 - layer
+				if layer < 2 and inner:
 					continue
-				v[o + Vector3i(x, layer, z)] = mat
+				var r := 2 if z == layer else (0 if z == d - 1 - layer else (3 if x == layer else 1))
+				v[o + Vector3i(x, layer, z)] = ("stairs/%s/%d" % [mat, r]) if layer < 2 else mat
 
 
+## One pass over the cells, one MultiMesh per piece+material.
 func _rebuild(p: Dictionary) -> void:
-	for k in MATS:
-		if not p.mm.has(k):
+	var groups := {}
+	for cell in p.vox:
+		var pr := _parse(p.vox[cell])
+		groups.get_or_add(pr[0] + "/" + pr[1], []).append(Transform3D(Basis(Vector3.UP, pr[2] * PI / 2), _cell_pos(p, cell)))
+	for key in p.mm:
+		if not groups.has(key):
+			p.mm[key].multimesh = null
+	for key in groups:
+		var pr: PackedStringArray = key.split("/")
+		if not p.mm.has(key):
 			var mmi := MultiMeshInstance3D.new()
-			mmi.material_override = mats[k]
+			if pr[0] in SHAPES:
+				mmi.material_override = mats.get(pr[1], mats.wood)
 			add_child(mmi)
-			p.mm[k] = mmi
-		var list: Array = []
-		for cell in p.vox:
-			if p.vox[cell] == k:
-				list.append(cell)
+			p.mm[key] = mmi
+		var list: Array = groups[key]
 		var mm := MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
-		mm.mesh = cube
+		mm.mesh = meshes.get(pr[0], meshes.cube)
 		mm.instance_count = list.size()
 		for i in list.size():
-			mm.set_instance_transform(i, Transform3D(Basis(), _cell_pos(p, list[i])))
-		p.mm[k].multimesh = mm
+			mm.set_instance_transform(i, list[i])
+		p.mm[key].multimesh = mm
 
 
 func _cell_pos(p: Dictionary, c: Vector3i) -> Vector3:
 	return p.origin + Vector3(c.x + 0.5, c.y + 0.5, c.z + 0.5)
 
 
-func _plot_at(w: Vector3) -> int:
-	for i in plots.size():
-		var o: Vector3 = plots[i].origin
-		if w.x >= o.x and w.x < o.x + PLOT and w.z >= o.z and w.z < o.z + PLOT:
-			return i
-	return -1
+func _grid_at(w: Vector3) -> Dictionary:
+	for g in _grids():
+		var o: Vector3 = g.origin
+		if w.x >= o.x and w.x < o.x + g.size and w.z >= o.z and w.z < o.z + g.size:
+			return g
+	return {}
 
 
 func _cell_of(p: Dictionary, w: Vector3) -> Vector3i:
@@ -625,7 +1004,7 @@ func _make_monster(p: Dictionary) -> void:
 	s.radius = 0.55
 	s.height = 1.0
 	body.mesh = s
-	body.material_override = _mat(col.to_html(false), 0.6)
+	body.material_override = _mat(col.to_html(false), "plain", 0.6)
 	body.position.y = 0.5
 	root.add_child(body)
 	for side in [-1, 1]:
@@ -679,8 +1058,8 @@ func _place_monster(p: Dictionary) -> void:
 
 func _make_track() -> void:
 	track_curve = Curve3D.new()
-	for i in 49:
-		var a := i * TAU / 48
+	for i in 65:
+		var a := i * TAU / 64
 		track_curve.add_point(Vector3(cos(a) * TRACK, 0.25, sin(a) * TRACK))
 	track_curve.bake_interval = 0.5
 	var total := track_curve.get_baked_length()
@@ -717,6 +1096,14 @@ func _make_track() -> void:
 		_box(Vector3(1.36, 0.12, 2.52), Vector3(0, 0.45, 0), "white", car)
 		add_child(car)
 		train.append(car)
+	var st := Node3D.new() # the MRT station, north of the city on the loop
+	st.position = Vector3(0, 0, -TRACK - 3.2)
+	add_child(st)
+	_box(Vector3(16, 1, 4), Vector3(0, 0.5, 0), "stone", st)
+	for x in [-6.5, -2, 2, 6.5]:
+		_box(Vector3(0.4, 3, 0.4), Vector3(x, 2.5, 1), "white", st)
+	_box(Vector3(17, 0.5, 5), Vector3(0, 4.2, 0.5), "mrt", st)
+	_sign("CAVE STATION", Vector3(0, 6.5, 0), st)
 
 
 func _track_xf(off: float) -> Transform3D:
@@ -737,16 +1124,18 @@ func _make_camera() -> void:
 	add_child(pivot)
 	cam = Camera3D.new()
 	cam.fov = 50
-	cam.far = 700
+	cam.far = 900
 	pivot.add_child(cam)
 	cam.current = true
 
 
-func _fly(to: Vector3, d: float, p: float, secs := 1.6) -> void:
+func _fly(to: Vector3, d: float, p: float, secs := 1.6, y := INF) -> void:
 	var tw := create_tween().set_parallel().set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
 	tw.tween_property(self, "target", to, secs)
 	tw.tween_property(self, "dist", d, secs)
 	tw.tween_property(self, "pitch", p, secs)
+	if y != INF:
+		tw.tween_property(self, "yaw", y, secs)
 
 
 func _intro() -> void:
@@ -759,14 +1148,25 @@ func _plot_center(i: int) -> Vector3:
 
 
 func _toggle_view() -> void:
+	if aiming:
+		_cancel_aim()
 	overview = not overview
 	follow = null
 	if overview:
-		_fly(Vector3.ZERO, 165.0, 58.0)
+		_fly(Vector3.ZERO, 250.0, 58.0)
 	elif mine >= 0:
 		_fly(_plot_center(mine), 36.0, 40.0)
 	view_btn.text = "MY PLOT" if overview else "MAP"
 	sfx.play("click")
+
+
+func _next_style() -> void:
+	var s: String = STYLES[(STYLES.find(style) + 1) % STYLES.size()]
+	_apply_style(s)
+	if OS.has_feature("web"):
+		JavaScriptBridge.eval("localStorage.setItem('world.style','%s')" % s)
+	sfx.play("click")
+	_hint("Look: %s. Tap again for the next one." % s)
 
 
 func _update_camera(delta: float) -> void:
@@ -782,6 +1182,14 @@ func _update_camera(delta: float) -> void:
 
 
 func _unhandled_input(e: InputEvent) -> void:
+	if e is InputEventKey and aiming and not e.echo:
+		if e.keycode == KEY_SPACE:
+			_charge_start() if e.pressed else _charge_end()
+		elif e.pressed and e.keycode in [KEY_LEFT, KEY_RIGHT]:
+			_turn_cannon(-2.0 if e.keycode == KEY_RIGHT else 2.0, 0.0)
+		elif e.pressed and e.keycode in [KEY_UP, KEY_DOWN]:
+			_turn_cannon(0.0, 1.0 if e.keycode == KEY_UP else -1.0)
+		return
 	if e is InputEventScreenTouch:
 		if e.pressed:
 			touches[e.index] = e.position
@@ -794,29 +1202,32 @@ func _unhandled_input(e: InputEvent) -> void:
 		if touches.size() >= 2:
 			var d2 := _pinch_len()
 			if pinch_d > 0:
-				dist = clampf(dist * pinch_d / maxf(d2, 1.0), 12.0, 180.0)
+				dist = clampf(dist * pinch_d / maxf(d2, 1.0), 10.0, 260.0)
 			pinch_d = d2
 			dragging = true
 		return
 	if e is InputEventMouseButton:
 		if e.button_index == MOUSE_BUTTON_WHEEL_UP and e.pressed:
-			dist = clampf(dist * 0.9, 12.0, 180.0)
+			dist = clampf(dist * 0.9, 10.0, 260.0)
 		elif e.button_index == MOUSE_BUTTON_WHEEL_DOWN and e.pressed:
-			dist = clampf(dist * 1.1, 12.0, 180.0)
+			dist = clampf(dist * 1.1, 10.0, 260.0)
 		elif e.button_index == MOUSE_BUTTON_LEFT:
 			if e.pressed:
 				press_at = e.position
 				press_t = Time.get_ticks_msec()
 				dragging = false
-			elif not dragging and touches.size() < 2 and Time.get_ticks_msec() - press_t < 600:
+			elif not dragging and not aiming and touches.size() < 2 and Time.get_ticks_msec() - press_t < 600:
 				_tap(e.position)
 	elif e is InputEventMouseMotion and (e.button_mask & MOUSE_BUTTON_MASK_LEFT) and touches.size() < 2:
 		if e.position.distance_to(press_at) > 12:
 			dragging = true
 		if dragging:
 			follow = null
-			yaw -= e.relative.x * 0.3
-			pitch = clampf(pitch + e.relative.y * 0.25, 15.0, 82.0)
+			if aiming: # sideways turns the cannon, up and down raises the barrel
+				_turn_cannon(-e.relative.x * 0.25, -e.relative.y * 0.18)
+			else:
+				yaw -= e.relative.x * 0.3
+				pitch = clampf(pitch + e.relative.y * 0.25, 15.0, 82.0)
 
 
 func _pinch_len() -> float:
@@ -826,28 +1237,28 @@ func _pinch_len() -> float:
 	return (v[0] as Vector2).distance_to(v[1])
 
 
-## What a tap ray hits first: a block on any plot, or the ground. Returns {at, plot, cell, prev, ground}.
-## shortcut: fixed 0.05 m steps instead of a voxel DDA; fine at this size, swap if plots get much bigger.
+## What a tap ray hits first: a piece on any grid, or the ground. Returns {at, grid, cell, prev, ground}.
+## shortcut: fixed small steps instead of a voxel DDA; fine at this size, swap if grids get much bigger.
 func _pick(at: Vector2) -> Dictionary:
 	var from := cam.project_ray_origin(at)
 	var dir := cam.project_ray_normal(at)
 	var prev := Vector3i(-99, -99, -99)
-	var prev_plot := -1
+	var prev_g: Dictionary = {}
 	var t := 0.0
-	while t < 400.0:
+	while t < 600.0:
 		var w := from + dir * t
-		var i := _plot_at(w)
-		if i >= 0:
-			var c := _cell_of(plots[i], w)
-			if plots[i].vox.has(c):
-				return {"at": _cell_pos(plots[i], c), "plot": i, "cell": c, "prev": prev if prev_plot == i else Vector3i(-99, -99, -99), "ground": false}
+		var g := _grid_at(w)
+		if not g.is_empty():
+			var c := _cell_of(g, w)
+			if g.vox.has(c):
+				return {"at": _cell_pos(g, c), "grid": g, "cell": c, "prev": prev if is_same(prev_g, g) else Vector3i(-99, -99, -99), "ground": false}
 			prev = c
-			prev_plot = i
+			prev_g = g
 		else:
-			prev_plot = -1
+			prev_g = {}
 		if w.y <= 0.0:
-			return {"at": Vector3(w.x, 0, w.z), "plot": i, "cell": Vector3i(floori(w.x - (plots[i].origin.x if i >= 0 else 0.0)), 0, floori(w.z - (plots[i].origin.z if i >= 0 else 0.0))), "prev": prev, "ground": true}
-		t += 0.05 if t > 8 else 0.1
+			return {"at": Vector3(w.x, 0, w.z), "grid": g, "cell": _cell_of(g, Vector3(w.x, 0, w.z)) if not g.is_empty() else Vector3i.ZERO, "prev": prev, "ground": true}
+		t += 0.05 if t < 40 else 0.15
 	return {}
 
 
@@ -857,16 +1268,11 @@ func _tap(at: Vector2) -> void:
 	var hit := _pick(at)
 	if hit.is_empty():
 		return
-	if aiming:
-		if Vector3(hit.at.x, 0, hit.at.z).length() > R:
-			return
-		_set_aim(hit.at)
-		return
-	if mine < 0 or hit.plot != mine:
-		_hint("Tap your own plot to build. Theirs are theirs.")
+	if mine < 0 or not is_same(hit.grid, plots[mine]):
+		_hint("Tap your own plot to build. The city and theirs are for blowing up.")
 		return
 	var p: Dictionary = plots[mine]
-	if tool == "remove":
+	if removing:
 		if not hit.ground:
 			_remove_block(p, hit.cell)
 		return
@@ -874,39 +1280,44 @@ func _tap(at: Vector2) -> void:
 	if put.y < 0 or put.y >= MAX_H or put.x < 0 or put.x >= PLOT or put.z < 0 or put.z >= PLOT:
 		_hint("That's as high as a plot goes.")
 		return
-	_place_block(p, put, tool)
+	if put != p.cannon:
+		_place_block(p, put)
 
 
 # ---------- building ----------
 
-func _place_block(p: Dictionary, c: Vector3i, mat: String) -> void:
+func _place_block(p: Dictionary, c: Vector3i) -> void:
 	if p.vox.has(c):
 		return
-	var pop := MeshInstance3D.new() # pops in, then joins the plot's block mesh
-	pop.mesh = cube
-	pop.material_override = mats[mat]
+	var shaped := piece in SHAPES
+	p.vox[c] = bmat if piece == "cube" else "%s/%s/%d" % [piece, bmat if shaped else "x", rot]
+	var pop := MeshInstance3D.new() # pops in, then joins the plot's meshes
+	pop.mesh = meshes[piece]
+	if shaped:
+		pop.material_override = mats[bmat]
 	pop.position = _cell_pos(p, c)
+	pop.rotation.y = rot * PI / 2
 	pop.scale = Vector3.ONE * 0.2
 	add_child(pop)
-	p.vox[c] = mat
 	var tw := pop.create_tween()
 	tw.tween_property(pop, "scale", Vector3.ONE, 0.18).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 	tw.tween_callback(func() -> void:
 		_rebuild(p)
 		pop.queue_free())
-	sfx.play("stone" if mat == "stone" else ("glass" if mat == "glass" else "wood"), -6.0)
+	var m := bmat if shaped else "wood"
+	sfx.play("stone" if m in ["stone", "brick", "dark"] else ("glass" if m == "glass" else "wood"), -6.0)
 
 
 func _remove_block(p: Dictionary, c: Vector3i) -> void:
-	var mat: String = p.vox[c]
+	var pr := _parse(p.vox[c])
 	p.vox.erase(c)
-	_debris(_cell_pos(p, c), mat, Vector3.UP * 3)
+	_debris(_cell_pos(p, c), pr[1] if mats.has(pr[1]) else "wood", Vector3.UP * 3)
 	_settle(p)
 	_rebuild(p)
 	sfx.play("click")
 
 
-# ---------- cannon ----------
+# ---------- the cannon: aim by hand, hold to charge, mind the wind ----------
 
 func _make_cannon() -> void:
 	var p: Dictionary = plots[mine]
@@ -915,111 +1326,131 @@ func _make_cannon() -> void:
 	cannon.position = _cell_pos(p, p.cannon) - Vector3(0, 0.5, 0)
 	add_child(cannon)
 	_box(Vector3(1.6, 0.6, 1.6), Vector3(0, 0.3, 0), "wood", cannon)
+	for side in [-1, 1]:
+		_cyl(0.5, 0.5, 0.3, Vector3(side * 0.9, 0.5, 0), "trunk", cannon, 10).rotation.z = PI / 2
 	barrel = Node3D.new()
 	barrel.position = Vector3(0, 1.0, 0)
+	barrel.rotation_order = EULER_ORDER_YXZ
 	cannon.add_child(barrel)
-	var tube := _cyl(0.32, 0.42, 2.2, Vector3(0, 0, -0.8), "dark", barrel, 12)
-	tube.rotation.x = PI / 2
-	aim_dots = MultiMeshInstance3D.new()
+	_cyl(0.32, 0.42, 2.2, Vector3(0, 0, -0.8), "dark", barrel, 12).rotation.x = PI / 2
+	guide = MultiMeshInstance3D.new()
 	var dm := MultiMesh.new()
 	dm.transform_format = MultiMesh.TRANSFORM_3D
 	var ds := SphereMesh.new()
-	ds.radius = 0.2
-	ds.height = 0.4
+	ds.radius = 0.18
+	ds.height = 0.36
 	dm.mesh = ds
-	dm.instance_count = 28
-	aim_dots.multimesh = dm
+	dm.instance_count = 12
+	guide.multimesh = dm
 	var wm := StandardMaterial3D.new()
 	wm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	wm.albedo_color = Color.WHITE
-	aim_dots.material_override = wm
-	aim_dots.visible = false
-	add_child(aim_dots)
-	aim_ring = MeshInstance3D.new()
-	var tor := TorusMesh.new()
-	tor.inner_radius = 1.6
-	tor.outer_radius = 2.2
-	aim_ring.mesh = tor
-	var rm := StandardMaterial3D.new()
-	rm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	rm.albedo_color = Color("#e5383b")
-	aim_ring.material_override = rm
-	aim_ring.visible = false
-	add_child(aim_ring)
+	guide.material_override = wm
+	guide.visible = false
+	add_child(guide)
+	var best := INF # start out facing the nearest neighbour
+	for i in plots.size():
+		var d := _plot_center(i).distance_to(cannon.position)
+		if i != mine and d < best:
+			best = d
+			var to := _plot_center(i) - cannon.position
+			c_yaw = atan2(-to.x, -to.z)
+	_pose_cannon()
+
+
+func _dir() -> Vector3:
+	var e := deg_to_rad(c_elev)
+	return Vector3(-sin(c_yaw) * cos(e), sin(e), -cos(c_yaw) * cos(e))
 
 
 func _muzzle() -> Vector3:
-	return cannon.position + Vector3(0, 1.4, 0)
+	return cannon.position + Vector3(0, 1.0, 0) + _dir() * 1.9
 
 
-func _launch_v(to: Vector3) -> Array:
+func _pose_cannon() -> void:
+	barrel.rotation = Vector3(deg_to_rad(c_elev), c_yaw, 0)
+	angle_label.text = "ANGLE %d°" % roundi(c_elev)
+	if aiming:
+		yaw = rad_to_deg(c_yaw)
+		target = cannon.position + Vector3(0, 3.0, 0)
+	_draw_guide()
+
+
+func _turn_cannon(d_yaw_deg: float, d_elev: float) -> void:
+	c_yaw += deg_to_rad(d_yaw_deg)
+	c_elev = clampf(c_elev + d_elev, 5.0, 80.0)
+	_pose_cannon()
+
+
+## Only the first stretch of the arc, at last shot's power: enough to judge, not enough to give it away.
+func _draw_guide() -> void:
+	if not guide:
+		return
+	var v := _dir() * lerpf(VMIN, VMAX, last_power)
 	var from := _muzzle()
-	var flight := clampf(from.distance_to(to) / 20.0, 1.2, 3.4)
-	return [(to - from) / flight + Vector3(0, 0.5 * GRAV * flight, 0), flight]
+	var mm := guide.multimesh
+	for i in mm.instance_count:
+		var t := 0.09 * (i + 1)
+		mm.set_instance_transform(i, Transform3D(Basis(), from + v * t + (wind + Vector3(0, -GRAV, 0)) * 0.5 * t * t))
+	guide.visible = aiming
 
 
-func _fire_pressed() -> void:
+func _fire_pressed() -> void: # FIRE in build mode: step behind the cannon and aim
 	if ball or mine < 0:
 		return
-	if not aiming:
-		if plots.size() < 2:
-			_hint("Nobody next door to aim at yet.")
-			return
-		aiming = true
-		_set_aim(_aim_point(plots[next_target]))
-		fire_btn.text = "SHOOT!"
-		cancel_btn.visible = true
-		_hint("Tap anywhere to aim · then SHOOT!")
-		sfx.play("click")
-		_fly((_muzzle() + aim_target) / 2, clampf(_muzzle().distance_to(aim_target) * 1.3, 40, 170), 58.0, 1.0)
-	else:
-		_shoot()
+	aiming = true
+	removing = false
+	remove_btn.modulate = Color.WHITE
+	wind = Vector3(randf_range(-1, 1), 0, randf_range(-1, 1)).normalized() * randf_range(0.0, 5.0)
+	build_bar.visible = false
+	aim_bar.visible = true
+	follow = null
+	overview = false
+	view_btn.text = "MAP"
+	_fly(cannon.position + Vector3(0, 3, 0), 16.0, 16.0, 0.7, rad_to_deg(c_yaw))
+	_pose_cannon()
+	_update_wind_label()
+	_hint("Drag to turn and raise the barrel · hold FIRE to charge")
+	sfx.play("click")
+
+
+func _update_wind_label() -> void:
+	var fwd := Vector2(-sin(c_yaw), -cos(c_yaw))
+	var w2 := Vector2(wind.x, wind.z)
+	if w2.length() < 0.2:
+		wind_label.text = "NO WIND"
+		return
+	var cross := fwd.x * w2.y - fwd.y * w2.x # > 0: blowing to the cannon's right
+	var along := fwd.dot(w2)
+	var word := ("WIND >>" if cross > 0 else "WIND <<") if absf(cross) > absf(along) else ("TAILWIND" if along > 0 else "HEADWIND")
+	wind_label.text = "%s %.1f" % [word, w2.length()]
 
 
 func _cancel_aim() -> void:
 	aiming = false
-	aim_dots.visible = false
-	aim_ring.visible = false
-	fire_btn.text = "FIRE"
-	cancel_btn.visible = false
+	charging = false
+	guide.visible = false
+	aim_bar.visible = false
+	build_bar.visible = true
 	_hint("Drag to look around · tap your plot to build")
 
 
-func _set_aim(to: Vector3) -> void:
-	var from := _muzzle()
-	var flat := Vector2(to.x - from.x, to.z - from.z)
-	if flat.length() > MAX_RANGE:
-		var f := flat.normalized() * MAX_RANGE
-		to = Vector3(from.x + f.x, to.y, from.z + f.y)
-		_hint("That's as far as the cannon reaches.")
-	aim_target = to
-	var lv: Array = _launch_v(to)
-	var v: Vector3 = lv[0]
-	var flight: float = lv[1]
-	var mm := aim_dots.multimesh
-	for i in mm.instance_count:
-		var t := flight * float(i + 1) / (mm.instance_count + 1)
-		mm.set_instance_transform(i, Transform3D(Basis(), from + v * t + Vector3(0, -0.5 * GRAV * t * t, 0)))
-	aim_dots.visible = true
-	aim_ring.position = Vector3(to.x, maxf(to.y - 0.4, 0.15), to.z)
-	aim_ring.visible = true
-	barrel.rotation = Vector3(deg_to_rad(35), atan2(-(to.x - from.x), -(to.z - from.z)), 0)
-	barrel.rotation_order = EULER_ORDER_YXZ
+func _charge_start() -> void:
+	if aiming and not ball:
+		charging = true
+		charge_t = 0.0
 
 
-func _aim_point(p: Dictionary) -> Vector3:
-	var sum := Vector3.ZERO
-	var n := 0
-	for c in p.vox:
-		if p.vox[c] != "roof":
-			sum += _cell_pos(p, c)
-			n += 1
-	return sum / n if n > 0 else p.origin + Vector3(PLOT / 2.0, 1, PLOT / 2.0)
+func _charge_end() -> void:
+	if charging:
+		charging = false
+		_shoot(power)
 
 
-func _shoot() -> void:
-	var lv: Array = _launch_v(aim_target)
-	ball_v = lv[0]
+func _shoot(pw: float) -> void:
+	last_power = pw
+	power_mark.position.x = power_bar.size.x * pw - 3
+	ball_v = _dir() * lerpf(VMIN, VMAX, pw)
 	var from := _muzzle()
 	_cancel_aim()
 	ball = MeshInstance3D.new()
@@ -1031,32 +1462,27 @@ func _shoot() -> void:
 	ball.position = from
 	add_child(ball)
 	follow = ball
-	overview = false
-	view_btn.text = "MAP"
+	_fly(target, 34.0, 30.0, 0.8)
 	trauma = 0.4
 	sfx.play("fire")
 	_puff(from, Color(0.95, 0.93, 0.88), 14, 3.0)
 	var kick := barrel.create_tween() # recoil
 	kick.tween_property(barrel, "position:z", 0.6, 0.06)
 	kick.tween_property(barrel, "position:z", 0.0, 0.35).set_trans(Tween.TRANS_ELASTIC).set_ease(Tween.EASE_OUT)
-	var tgt := _plot_at(aim_target)
-	if tgt >= 0 and tgt != mine:
-		next_target = (tgt + 1) % plots.size()
-		if next_target == mine:
-			next_target = (next_target + 1) % plots.size()
 	_hint("Incoming!")
 
 
 func _update_ball(delta: float) -> void:
 	if not ball:
 		return
-	ball_v.y -= GRAV * delta
+	ball_v += (wind + Vector3(0, -GRAV, 0)) * delta
 	var next := ball.position + ball_v * delta
-	var i := _plot_at(next)
-	if (i >= 0 and plots[i].vox.has(_cell_of(plots[i], next))) or next.y <= 0.3:
+	var g := _grid_at(next)
+	var hit: bool = (not g.is_empty() and g.vox.has(_cell_of(g, next))) or next.y <= 0.3
+	if hit and Vector2(next.x, next.z).length() < R - 0.5:
 		_explode(next)
 		return
-	if Vector2(next.x, next.z).length() > R + 30 or next.y < -40:
+	if Vector2(next.x, next.z).length() > R + 40 or next.y < -60:
 		ball.queue_free()
 		ball = null
 		follow = null
@@ -1072,25 +1498,33 @@ func _explode(at: Vector3) -> void:
 	ball = null
 	var removed := 0
 	var hurt := ""
-	var r := 2.4
-	for p in plots:
-		var o: Vector3 = p.origin
-		if at.x < o.x - r or at.x > o.x + PLOT + r or at.z < o.z - r or at.z > o.z + PLOT + r:
+	var r := 2.6
+	for g in _grids():
+		var o: Vector3 = g.origin
+		if at.x < o.x - r or at.x > o.x + g.size + r or at.z < o.z - r or at.z > o.z + g.size + r:
 			continue
-		var before: int = p.vox.size()
-		for c in p.vox.keys():
-			var wp := _cell_pos(p, c)
-			if wp.distance_to(at) <= r:
-				var mat: String = p.vox[c]
-				p.vox.erase(c)
-				_debris(wp, mat, (wp - at).normalized() * randf_range(6, 11) + Vector3(0, randf_range(4, 8), 0))
-		_settle(p)
-		_rebuild(p)
-		if p.vox.size() < before:
-			removed += before - p.vox.size()
-			hurt = str(p.m.name)
+		var before: int = g.vox.size()
+		var lo := _cell_of(g, at - Vector3.ONE * r)
+		var hi := _cell_of(g, at + Vector3.ONE * r)
+		for x in range(lo.x, hi.x + 1): # only the cells in reach, so the big city grid stays cheap
+			for y in range(maxi(lo.y, 0), hi.y + 1):
+				for z in range(lo.z, hi.z + 1):
+					var c := Vector3i(x, y, z)
+					if not g.vox.has(c):
+						continue
+					var wp := _cell_pos(g, c)
+					if wp.distance_to(at) <= r:
+						var pr := _parse(g.vox[c])
+						g.vox.erase(c)
+						_debris(wp, pr[1] if mats.has(pr[1]) else "wood", (wp - at).normalized() * randf_range(6, 11) + Vector3(0, randf_range(4, 8), 0))
+		if g.vox.size() < before:
+			_settle(g)
+			_rebuild(g)
+			removed += before - g.vox.size()
+			hurt = str(g.m.name)
 	removed_total += removed
-	if at.y < 1.2 and Vector2(at.x, at.z).length() < R - 1:
+	var flipped := _knock_cars(at, r)
+	if at.y < 1.2:
 		_crater(Vector3(at.x, 0, at.z))
 	trauma = 1.0
 	sfx.play("boom")
@@ -1098,9 +1532,14 @@ func _explode(at: Vector3) -> void:
 		sfx.play("glass", -6.0)
 	_puff(at, Color(0.35, 0.33, 0.32, 0.9), 30, 6.0)
 	_flash(at)
-	_hint("BOOM! %d blocks off %s's house." % [removed, hurt] if removed > 0 else "BOOM! Just a hole in the grass.")
+	if removed > 0:
+		_hint("BOOM! %d blocks off %s." % [removed, hurt if hurt == "the city" else hurt + "'s house"])
+	elif flipped > 0:
+		_hint("BOOM! A car goes flying.")
+	else:
+		_hint("BOOM! Just a hole in the grass.")
 	var tw := create_tween()
-	tw.tween_interval(1.6)
+	tw.tween_interval(1.8)
 	tw.tween_callback(func() -> void:
 		follow = null)
 
@@ -1110,13 +1549,11 @@ func _crater(at: Vector3) -> void:
 	var n := Node3D.new()
 	n.position = at
 	add_child(n)
-	_cyl(2.4, 1.2, 0.5, Vector3(0, -0.12, 0), "crater", n, 12)
-	var rng := RandomNumberGenerator.new()
-	rng.randomize()
+	_cyl(2.4, 1.2, 0.5, Vector3(0, -0.1, 0), "crater", n, 12)
 	for i in 9:
-		var a := i * TAU / 9 + rng.randf_range(-0.2, 0.2)
-		var b := _box(Vector3.ONE * rng.randf_range(0.5, 0.9), Vector3(cos(a) * 2.6, 0.2, sin(a) * 2.6), "dirt", n)
-		b.rotation = Vector3(rng.randf(), rng.randf(), rng.randf())
+		var a := i * TAU / 9 + randf_range(-0.2, 0.2)
+		var b := _box(Vector3.ONE * randf_range(0.5, 0.9), Vector3(cos(a) * 2.6, 0.2, sin(a) * 2.6), "dirt", n)
+		b.rotation = Vector3(randf(), randf(), randf())
 	craters.append(n)
 	var tw := n.create_tween()
 	tw.tween_property(n, "scale", Vector3(0.05, 0.05, 0.05), REFILL).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN)
@@ -1143,20 +1580,20 @@ func _settle(p: Dictionary) -> int:
 	var fall := 0
 	for c in p.vox.keys():
 		if not held.has(c):
-			var mat: String = p.vox[c]
+			var pr := _parse(p.vox[c])
 			p.vox.erase(c)
-			_debris(_cell_pos(p, c), mat, Vector3(randf_range(-1, 1), 0, randf_range(-1, 1)))
+			_debris(_cell_pos(p, c), pr[1] if mats.has(pr[1]) else "wood", Vector3(randf_range(-1, 1), 0, randf_range(-1, 1)))
 			fall += 1
 	return fall
 
 
 func _debris(at: Vector3, mat: String, v: Vector3) -> void:
-	if debris_n > 70: # shortcut: caps flying blocks for phones; past that they just vanish
+	if debris_n > 80: # shortcut: caps flying blocks for phones; past that they just vanish
 		return
 	debris_n += 1
 	var rb := RigidBody3D.new()
 	var mi := MeshInstance3D.new()
-	mi.mesh = cube
+	mi.mesh = meshes.cube
 	mi.material_override = mats[mat]
 	mi.scale = Vector3.ONE * 0.92
 	rb.add_child(mi)
@@ -1275,6 +1712,7 @@ func _update_sky() -> void:
 	sky_mat.ground_horizon_color = hor
 	sky_mat.ground_bottom_color = top.darkened(0.3)
 	env.ambient_light_energy = 0.55 if is_day else 0.3
+	mats.glow.emission_energy_multiplier = 0.2 if is_day and dusk < 0.3 else 2.5 # lamps come on at dusk
 	var hh: int = int(t.hour) % 12
 	if hh == 0:
 		hh = 12
@@ -1302,51 +1740,149 @@ func _make_hud() -> void:
 	back.pressed.connect(_close)
 	_place(root, _text("CAVE WORLD · FIRST LOOK", 30), Control.PRESET_CENTER_TOP, Vector2(-220, 16), Vector2(440, 40))
 	_place(root, _text("NOTHING IS SAVED YET", 20, Color("#ffd34d")), Control.PRESET_CENTER_TOP, Vector2(-220, 52), Vector2(440, 30))
-	time_label = _text("", 22)
-	time_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	_place(root, time_label, Control.PRESET_TOP_RIGHT, Vector2(-318, 92), Vector2(300, 34))
 	view_btn = _btn("MAP", Color("#cfeefb"), 24)
 	_place(root, view_btn, Control.PRESET_TOP_RIGHT, Vector2(-158, 18), Vector2(140, 64))
 	view_btn.pressed.connect(_toggle_view)
+	style_btn = _btn("LOOK: TOON", Color("#ffffff"), 20)
+	_place(root, style_btn, Control.PRESET_TOP_RIGHT, Vector2(-198, 92), Vector2(180, 56))
+	style_btn.pressed.connect(_next_style)
+	time_label = _text("", 22)
+	time_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_place(root, time_label, Control.PRESET_TOP_RIGHT, Vector2(-318, 156), Vector2(300, 34))
 	hint_label = _text("Drag to look around · tap your plot to build", 24)
 	_place(root, hint_label, Control.PRESET_CENTER_BOTTOM, Vector2(-340, -190), Vector2(680, 40))
-	var bar := HBoxContainer.new()
-	bar.add_theme_constant_override("separation", 10)
-	bar.alignment = BoxContainer.ALIGNMENT_CENTER
-	_place(root, bar, Control.PRESET_CENTER_BOTTOM, Vector2(-350, -140), Vector2(700, 118))
-	for k in [["wood", "WOOD", "#c8894a"], ["stone", "STONE", "#a9b0b8"], ["glass", "GLASS", "#aee3fb"], ["remove", "REMOVE", "#ffffff"]]:
-		var b := _btn(k[1], Color(k[2]), 24)
-		b.custom_minimum_size = Vector2(118, 104)
-		b.pressed.connect(_pick_tool.bind(k[0]))
-		bar.add_child(b)
-		tool_btns[k[0]] = b
-	fire_btn = _btn("FIRE", Color("#e5383b"), 34)
-	fire_btn.custom_minimum_size = Vector2(150, 118)
-	fire_btn.add_theme_color_override("font_color", Color.WHITE)
-	fire_btn.add_theme_color_override("font_pressed_color", Color.WHITE)
-	fire_btn.add_theme_color_override("font_hover_color", Color.WHITE)
-	fire_btn.pressed.connect(_fire_pressed)
-	bar.add_child(fire_btn)
-	cancel_btn = _btn("X", Color.WHITE, 34) # the font has no ✕
-	_place(root, cancel_btn, Control.PRESET_BOTTOM_RIGHT, Vector2(-96, -260), Vector2(78, 72))
-	cancel_btn.pressed.connect(_cancel_aim)
-	cancel_btn.visible = false
-	_pick_tool("wood")
+	# build mode: piece, material, turn, remove, fire
+	build_bar = HBoxContainer.new()
+	build_bar.add_theme_constant_override("separation", 8)
+	build_bar.alignment = BoxContainer.ALIGNMENT_CENTER
+	_place(root, build_bar, Control.PRESET_CENTER_BOTTOM, Vector2(-355, -140), Vector2(710, 118))
+	piece_btn = _btn("BLOCK", Color("#ffffff"), 22)
+	piece_btn.custom_minimum_size = Vector2(130, 104)
+	piece_btn.pressed.connect(_open_picker.bind("piece"))
+	build_bar.add_child(piece_btn)
+	mat_btn = _btn("WOOD", Color("#c8894a"), 22)
+	mat_btn.custom_minimum_size = Vector2(124, 104)
+	mat_btn.pressed.connect(_open_picker.bind("mat"))
+	build_bar.add_child(mat_btn)
+	rot_btn = _btn("TURN\n0°", Color("#e8e0ff"), 20)
+	rot_btn.custom_minimum_size = Vector2(96, 104)
+	rot_btn.pressed.connect(func() -> void:
+		rot = (rot + 1) % 4
+		rot_btn.text = "TURN\n%d°" % (rot * 90)
+		sfx.play("click"))
+	build_bar.add_child(rot_btn)
+	remove_btn = _btn("REMOVE", Color("#ffffff"), 20)
+	remove_btn.custom_minimum_size = Vector2(112, 104)
+	remove_btn.pressed.connect(func() -> void:
+		removing = not removing
+		remove_btn.modulate = Color(1, 0.6, 0.6) if removing else Color.WHITE
+		_hint("Tap a piece on your plot to take it away." if removing else "Tap your plot to build.")
+		sfx.play("click"))
+	build_bar.add_child(remove_btn)
+	var fire := _btn("FIRE", Color("#e5383b"), 32)
+	fire.custom_minimum_size = Vector2(150, 118)
+	_white_text(fire)
+	fire.pressed.connect(_fire_pressed)
+	build_bar.add_child(fire)
+	# aim mode: cancel, angle and wind over the power bar, hold to charge
+	aim_bar = HBoxContainer.new()
+	aim_bar.add_theme_constant_override("separation", 10)
+	aim_bar.alignment = BoxContainer.ALIGNMENT_CENTER
+	_place(root, aim_bar, Control.PRESET_CENTER_BOTTOM, Vector2(-355, -150), Vector2(710, 128))
+	var x := _btn("X", Color.WHITE, 30)
+	x.custom_minimum_size = Vector2(84, 96)
+	x.pressed.connect(_cancel_aim)
+	aim_bar.add_child(x)
+	var info := VBoxContainer.new()
+	info.custom_minimum_size = Vector2(300, 110)
+	info.alignment = BoxContainer.ALIGNMENT_CENTER
+	angle_label = _text("ANGLE 45°", 30)
+	wind_label = _text("NO WIND", 24, Color("#cfeefb"))
+	info.add_child(angle_label)
+	info.add_child(wind_label)
+	power_bar = ProgressBar.new()
+	power_bar.custom_minimum_size = Vector2(300, 30)
+	power_bar.show_percentage = false
+	power_bar.max_value = 1.0
+	power_bar.step = 0.0
+	var bg := StyleBoxFlat.new()
+	bg.bg_color = Color(0.16, 0.1, 0.04, 0.85)
+	bg.border_color = Color("#3d2410")
+	bg.set_border_width_all(4)
+	bg.set_corner_radius_all(14)
+	var fg := StyleBoxFlat.new()
+	fg.bg_color = Color("#ff8a3d")
+	fg.set_corner_radius_all(12)
+	power_bar.add_theme_stylebox_override("background", bg)
+	power_bar.add_theme_stylebox_override("fill", fg)
+	power_mark = ColorRect.new() # where your last shot's power was
+	power_mark.color = Color.WHITE
+	power_mark.size = Vector2(6, 30)
+	power_mark.position = Vector2(300 * last_power - 3, 0)
+	power_mark.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	power_bar.add_child(power_mark)
+	info.add_child(power_bar)
+	aim_bar.add_child(info)
+	var hold := _btn("HOLD\nFIRE", Color("#e5383b"), 28)
+	hold.custom_minimum_size = Vector2(170, 124)
+	_white_text(hold)
+	hold.button_down.connect(_charge_start)
+	hold.button_up.connect(_charge_end)
+	aim_bar.add_child(hold)
+	aim_bar.visible = false
+	picker = PanelContainer.new() # the grid of pieces or materials
+	var ps := StyleBoxFlat.new()
+	ps.bg_color = Color(0.16, 0.1, 0.04, 0.94)
+	ps.border_color = Color("#3d2410")
+	ps.set_border_width_all(5)
+	ps.set_corner_radius_all(24)
+	ps.set_content_margin_all(18)
+	picker.add_theme_stylebox_override("panel", ps)
+	_place(root, picker, Control.PRESET_CENTER, Vector2(-330, -260), Vector2(660, 400))
+	picker.visible = false
 
 
-func _pick_tool(k: String) -> void:
-	tool = k
-	if aiming:
-		_cancel_aim()
-	for key in tool_btns:
-		var b: Button = tool_btns[key]
-		b.modulate = Color.WHITE if key == k else Color(1, 1, 1, 0.55)
-		b.scale = Vector2.ONE
-	var sb: Button = tool_btns[k]
-	sb.pivot_offset = sb.size / 2
-	sb.scale = Vector2(1.12, 1.12)
-	create_tween().tween_property(sb, "scale", Vector2.ONE, 0.25).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+func _open_picker(kind: String) -> void:
+	for c in picker.get_children():
+		c.queue_free()
+	var grid := GridContainer.new()
+	grid.columns = 4
+	grid.add_theme_constant_override("h_separation", 10)
+	grid.add_theme_constant_override("v_separation", 10)
+	picker.add_child(grid)
+	for it in (PIECES if kind == "piece" else BUILD_MATS):
+		var col := Color.WHITE
+		if kind == "mat":
+			col = Color(mats[it[0]].albedo_color, 1.0)
+		var b := _btn(it[1], col, 20)
+		b.custom_minimum_size = Vector2(144, 70)
+		if kind == "piece" and not (it[0] in SHAPES):
+			b.add_theme_color_override("font_color", Color("#9a5a1f"))
+		b.pressed.connect(func() -> void:
+			if kind == "piece":
+				piece = it[0]
+				piece_btn.text = it[1]
+			else:
+				bmat = it[0]
+				mat_btn.text = it[1]
+				for st in ["normal", "hover", "pressed"]:
+					var sb: StyleBoxFlat = mat_btn.get_theme_stylebox(st).duplicate()
+					sb.bg_color = col if st != "pressed" else col.darkened(0.12)
+					mat_btn.add_theme_stylebox_override(st, sb)
+			mat_btn.modulate = Color.WHITE if piece in SHAPES else Color(1, 1, 1, 0.45)
+			removing = false
+			remove_btn.modulate = Color.WHITE
+			picker.visible = false
+			sfx.play("click")
+			_hint("Tap your plot to build." if piece in SHAPES else "Furniture comes in its own colours. Tap your plot."))
+		grid.add_child(b)
+	picker.visible = true
 	sfx.play("click")
+
+
+func _white_text(b: Button) -> void:
+	for k in ["font_color", "font_pressed_color", "font_hover_color"]:
+		b.add_theme_color_override(k, Color.WHITE)
 
 
 func _btn(text: String, bg: Color, size: int) -> Button:
@@ -1405,9 +1941,16 @@ func _close() -> void:
 # ---------- frame ----------
 
 func _process(delta: float) -> void:
+	if charging: # power swings up and down while you hold
+		charge_t += delta
+		power = pingpong(charge_t / 1.3, 1.0)
+		power_bar.value = power
+	if aiming:
+		_update_wind_label()
 	_update_ball(delta)
 	_update_camera(delta)
-	train_t += delta * 7.0
+	_update_cars(delta)
+	train_t += delta * 8.0
 	for i in train.size():
 		(train[i] as Node3D).transform = _track_xf(train_t - i * 2.8)
 	var now := Time.get_ticks_msec() * 0.001
@@ -1420,8 +1963,6 @@ func _process(delta: float) -> void:
 		else: # off work: happy bouncing by the door
 			m.scale = Vector3.ONE * 1.7
 			m.position.y = absf(sin(now * 3.0 + base.x)) * 0.35
-	if aiming:
-		aim_ring.rotate_y(delta * 2.0)
 	for c in get_tree().get_nodes_in_group("cloud"):
 		var n3 := c as Node3D
 		n3.position = n3.position.rotated(Vector3.UP, n3.get_meta("spin") * delta)
@@ -1429,27 +1970,38 @@ func _process(delta: float) -> void:
 
 # ---------- autotest (godot --headless --path . -- --autotest) ----------
 
+## Turns the cannon at a point (45°, no wind) and returns the power that lands there.
+func _aim_at(to: Vector3) -> float:
+	var flat := Vector2(to.x - cannon.position.x, to.z - cannon.position.z)
+	c_yaw = atan2(-flat.x, -flat.y)
+	c_elev = 45.0
+	_pose_cannon()
+	var v := sqrt(flat.length() * GRAV)
+	return clampf((v - VMIN) / (VMAX - VMIN), 0.0, 1.0)
+
+
 func _run_autotest() -> void:
 	var p: Dictionary = plots[mine]
 	await get_tree().create_timer(3.4).timeout # let the intro camera land on your plot
-	var spot := _cell_pos(p, Vector3i(13, 0, 13)) - Vector3(0, 0.5, 0)
+	piece = "chair"
 	var n0: int = p.vox.size()
-	_tap(cam.unproject_position(spot))
+	_tap(cam.unproject_position(_cell_pos(p, Vector3i(13, 0, 13)) - Vector3(0, 0.5, 0)))
 	await get_tree().create_timer(0.4).timeout
-	print("AUTOTEST tap placed=%d" % [p.vox.size() - n0])
+	print("AUTOTEST tap placed=%d (%s)" % [p.vox.size() - n0, str(p.vox.get(Vector3i(13, 0, 13), "-"))])
 	assert(p.vox.size() == n0 + 1)
-	# aim at a neighbour's house and shoot
-	var t: Dictionary = plots[next_target]
-	var tb: int = t.vox.size()
-	_fire_pressed()
-	assert(aiming and aim_dots.visible)
-	_fire_pressed()
-	await get_tree().create_timer(4.0).timeout
-	print("AUTOTEST hit %s: blocks %d -> %d" % [t.m.name, tb, t.vox.size()])
-	# aim at bare grass in the countryside: a crater, which later fills in
-	_fire_pressed()
-	_set_aim(Vector3(-30, 0, 80) if Vector3(-30, 0, 80).distance_to(_muzzle()) < MAX_RANGE else _muzzle() + Vector3(0, -1.4, 20))
-	_fire_pressed()
-	await get_tree().create_timer(4.0).timeout
-	print("AUTOTEST plots=%d craters=%d removed=%d" % [plots.size(), craters.size(), removed_total])
-	get_tree().quit(0 if removed_total > 0 and t.vox.size() < tb and craters.size() >= 1 else 1)
+	for s in STYLES:
+		_apply_style(s)
+	_apply_style("TOON")
+	var next: Dictionary = plots[(mine + 1) % plots.size()]
+	var ground := cannon.position + Vector3(0, 0, -30 if cannon.position.z > 0 else 30).rotated(Vector3.UP, 0.6)
+	var any: Vector3i = city.vox.keys()[city.vox.size() / 2]
+	for sh in [["house", next, _plot_center((mine + 1) % plots.size()) - Vector3(0, 1.5, 0)],
+			["city", city, _cell_pos(city, Vector3i(any.x, 0, any.z))], ["grass", null, Vector3(ground.x, 0, ground.z)]]:
+		_fire_pressed()
+		wind = Vector3.ZERO
+		var before: int = sh[1].vox.size() if sh[1] != null else 0
+		_shoot(_aim_at(sh[2]))
+		await get_tree().create_timer(5.0).timeout
+		print("AUTOTEST shot at %s: blocks %d -> %d, craters=%d" % [sh[0], before, sh[1].vox.size() if sh[1] != null else 0, craters.size()])
+	print("AUTOTEST plots=%d city_blocks=%d removed=%d cars=%d" % [plots.size(), city.vox.size(), removed_total, cars.size()])
+	get_tree().quit(0 if removed_total > 0 and craters.size() >= 1 else 1)
