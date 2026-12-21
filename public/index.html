@@ -325,7 +325,8 @@ body.calm .newsbtn .nmon{animation:none!important}
   background:linear-gradient(var(--fzTop,#7cc6ff) 0 50%,var(--fzBot,#6cbf5c) 50%);transform-origin:91% 94%;animation:fzIn .5s cubic-bezier(.2,.8,.2,1);
   touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent;overscroll-behavior:contain}
 .fishgame *{user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
-body.fishing,body.vmodal{overflow:hidden}
+body.fishing{overflow:hidden}
+body.vmodal{position:fixed;left:0;right:0;overflow:hidden} /* v97: holds the page still under a village card (top set by vLock) */
 /* v65: the page behind the full-screen pond isn't drawn or animated (an iPhone gives a page little graphics memory) */
 body.fishing>.wrap{visibility:hidden}
 body.fishing>.wrap *{animation-play-state:paused!important}
@@ -1583,7 +1584,7 @@ body.bnav[data-view=chat] .chat{height:calc(100dvh - var(--chat-top,200px) - 12p
     <span>Tap <b>⚡ Zap</b> on a cave-mate to buzz their phone. Once every 10 minutes per person.</span>
     <span>Twice a day, at random times, everyone's phone rings. Film 2 to 4 seconds of what you're doing; it all lands in <b>Days</b>.</span>
     </details>
-    <span>v96.0</span>
+    <span>v97.0</span>
   </div>
 </div>
 
@@ -3564,7 +3565,7 @@ function showVillage(on){
   if(on&&homeEdit) setDecoEdit(false);
   $("villView").hidden=!on;$("caveScene").hidden=on;$("roomFrame").hidden=on;$("roomTabs").hidden=on;$("villBtn").setAttribute("aria-pressed",String(on));
   if(on){showBag(false);$("walletPanel").hidden=true;renderVillage();loadVillage();}
-  else{villSel=null;farmSel=null;$("villCard").hidden=true;$("villBack").hidden=true;}
+  else{villSel=null;farmSel=null;$("villCard").hidden=true;$("villBack").hidden=true;vLock(false);}
 }
 const closeVillCard=()=>{villSel=null;farmSel=null;vGive={};renderVillage();};
 $("villBack").addEventListener("click",closeVillCard);
@@ -3595,7 +3596,7 @@ function renderVillage(){
   const pctOf=k=>{const v=village&&village[k];return v?Math.floor(v.raised/v.price*100):0;};
   const tag=k=>k==="home"?"":open(k)?"Open":stOf(k)==="building"?"Soon":pctOf(k)+"%";
   const note=k=>k==="home"?"back to the cave":k==="lake"?(ffHere()||isBuilt("harbor")?"open, Mr. Fishfish is buying":"open"):open(k)?"open":stOf(k)==="building"?"opens soon":pctOf(k)+"% paid";
-  const sig=stList().map(k=>stOf(k)+pctOf(k)).join("|")+"|"+villSel+"|"+lakePhase();
+  const sig=stList().map(k=>stOf(k)+pctOf(k)).join("|")+"|"+lakePhase(); // v97: picking a station no longer redraws the map
   if(box.dataset.sig!==sig){
     box.dataset.sig=sig;
     const seg=(p,q,c)=>`<line x1="${P(p)[0]}" y1="${P(p)[1]}" x2="${P(q)[0]}" y2="${P(q)[1]}" stroke="${c}"${open(q)?"":' stroke-dasharray="1 13" opacity=".6"'}/>`;
@@ -3610,23 +3611,30 @@ function renderVillage(){
     stList().forEach(k=>{const [x,y]=P(k);svg+=`<circle cx="${x}" cy="${y}" r="${k==="home"?14:10}" class="vn-dot xchg${open(k)?" on":" off"}"/>`;});
     box.innerHTML=svg+"</svg>";
     stList().forEach(k=>{
-      const [x,y,side]=P(k), st=stOf(k), bt=mkEl("button",`vn-st ${side} ${st}${k==="home"?" home":""}${villSel===k?" sel":""}`), lb=mkEl("span","lbl"), th=mkEl("span","th"), t=tag(k);
-      bt.type="button";bt.style.left=x/VNET.w*100+"%";bt.style.top=(y-VNET.y0)/VNET.h*100+"%";
+      const [x,y,side]=P(k), st=stOf(k), bt=mkEl("button",`vn-st ${side} ${st}${k==="home"?" home":""}`), lb=mkEl("span","lbl"), th=mkEl("span","th"), t=tag(k);
+      bt.type="button";bt.dataset.k=k;bt.style.left=x/VNET.w*100+"%";bt.style.top=(y-VNET.y0)/VNET.h*100+"%";
       bt.setAttribute("aria-label",`${ST_NAME[k]}: ${note(k)}`);
       th.innerHTML=devArt(k);if(t) th.appendChild(mkEl("em","",t));
       lb.append(th,mkEl("b","",ST_NAME[k]));bt.appendChild(lb);
       bt.addEventListener("click",()=>k==="home"?showVillage(false):k==="exchange"?openExchange():selectLot(k));box.appendChild(bt);
     });
   }
+  box.querySelectorAll(".vn-st").forEach(b=>b.classList.toggle("sel",b.dataset.k===villSel));
   renderVillCard();
+}
+// v97: hold the page where it was while a village card is open (overflow:hidden alone let phones jump the page)
+let vLockY=null;
+function vLock(on){
+  if(on&&vLockY===null){vLockY=window.scrollY;document.body.style.top=`-${vLockY}px`;document.body.classList.add("vmodal");}
+  else if(!on&&vLockY!==null){document.body.classList.remove("vmodal");document.body.style.top="";window.scrollTo(0,vLockY);vLockY=null;}
 }
 function renderVillCard(){
   const card=$("villCard");
-  if(!villSel||$("villView").hidden){card.hidden=true;$("villBack").hidden=true;document.body.classList.remove("vmodal");return;}
+  if(!villSel||$("villView").hidden){card.hidden=true;$("villBack").hidden=true;vLock(false);return;}
   const k=villSel, st=k==="lake"?"open":lotState(k), b=village&&village[k], B=k==="lake"?{name:ST_NAME.lake}:VILLAGE.BUILD[k];
   const wasOpen=!card.hidden&&card.dataset.k===k, sc=card.scrollTop;
   card.dataset.k=k;card.classList.toggle("pop",!wasOpen);
-  card.hidden=false;$("villBack").hidden=false;document.body.classList.add("vmodal");card.replaceChildren();
+  card.hidden=false;$("villBack").hidden=false;vLock(true);card.replaceChildren();
   if(wasOpen) card.scrollTop=sc;
   const top=mkEl("div","vtop");top.appendChild(mkEl("h3","",B.name));
   const x=mkEl("button","","✕");x.type="button";x.setAttribute("aria-label","Close");x.addEventListener("click",closeVillCard);top.appendChild(x);
