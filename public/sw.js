@@ -1,5 +1,5 @@
 // Clock-out Countdown service worker: receives zaps (push) and keeps the app installable.
-const VERSION = "v1.0";
+const VERSION = "v1.1";
 
 // The app's own files (page, styles, monsters, icons) are fetched from the network and a copy is kept.
 // If the network is down, or the page takes more than 4 seconds, the kept copy is used, so the app still opens.
@@ -41,7 +41,7 @@ async function mediaFirst(req) {
 self.addEventListener("fetch", (e) => {
   const req = e.request, url = new URL(req.url);
   if (req.method === "GET" && url.origin === location.origin && url.pathname.startsWith("/api/m/")) { e.respondWith(mediaFirst(req)); return; }
-  if (req.method !== "GET" || url.origin !== location.origin || url.pathname.startsWith("/api/") || url.pathname.startsWith("/.netlify/") || url.pathname.startsWith("/admin") || url.pathname.startsWith("/siege-godot/")) return; // v99: the Godot trial is its own page (and 30 MB); the browser caches it
+  if (req.method !== "GET" || url.origin !== location.origin || url.pathname.startsWith("/api/") || url.pathname.startsWith("/.netlify/") || url.pathname.startsWith("/admin") || url.pathname.startsWith("/siege-godot/") || url.pathname.startsWith("/world-godot/")) return; // v99: the Godot trial is its own page (and 30 MB); the browser caches it
   const nav = req.mode === "navigate";
   const key = nav ? "/" : req; // every way into the app is the same page
   let saved = Promise.resolve();

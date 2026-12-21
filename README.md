@@ -1,4 +1,4 @@
-# Clock-out Countdown · v1.0
+# Clock-out Countdown · v1.1
 
 A phone app (PWA) where friends live together in a **cave** and count down to clock-out.
 
@@ -299,6 +299,8 @@ All the numbers are in `COINS` and `SHOP` at the top of `netlify/lib/handler.mjs
 **v101.** A playful, game-like skin over the app, after Terry asked for less website and more game (and didn't like the coins in the bottom bar). One CSS block at the end of the main style (`--outline`, `--drop`, `--gold`): cards and buttons get thick outlines and a solid drop that squashes on tap; the coin pill (`#coinBtn`) moved from `#segRow` into the header's top right (hidden outside a cave), and the bottom bar is back to five slots with the open view on a gold token that hops. Person cards are a grid with the monster in a tinted tile on the left and the zap and kopi buttons on the same row as the time left, about a third shorter. Days: outlined tiles, grey weekends, today on gold, future days dashed, the empty hint as a bubble. Home: the four buttons are big tiles with an emoji each. Dark mode uses near-black outlines.
 
 **v1.0.** The version count starts again (Terry, 21 Dec 2026: past 100 was too many). v1.0 is v101 plus this reset; from here small builds go v1.1, v1.2… and a big change moves to v2.0. The paragraphs above keep their old numbers. The service worker cache name follows `VERSION`, so phones still update. The News week label shows only the new number when a week spans the restart.
+
+**v1.1.** Cave World, a first look in 3D (Terry's idea: one Minecraft-like world with limited plots where homes, raids and the MRT all live). `world-godot/` is a Godot 4.8 project exported to `public/world-godot/` (same build steps as `siege-godot/`, `--autotest` checks building, a tap and a cannon shot). It reads `/api/state` with the app's token and gives each member (up to 8) a 12x12 plot, 12 blocks high, around a central station; starter houses are generated from the name. Blocks are drawn with one MultiMesh per material per plot. You can tap your own plot to place or remove wood, stone or glass; FIRE lobs a scripted (not physics) cannonball at the next neighbour, blocks within 2.3 m become flying debris, and anything no longer joined to the ground through faces falls (the block rule we'd use for real raids, since the server could check it). The sky, sun and moon follow Singapore time (`?hour=19` to preview); monsters sit at a desk during work hours and bounce by the door after. Nothing is saved. Opened from a new 3D button on Home as a full-screen iframe; its BACK posts `caveWorld:'close'`. The service worker skips `/world-godot/` like the Siege trial.
 
 **Fluff's Cloud Shield (v50).** Fluff's power is now Cloud Shield (it keeps the weather too): zaps take 20% less of a Fluff's coins at Lv1, 40% less at Lv2, and at Lv3 the first grab of each day is blocked entirely.
 

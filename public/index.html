@@ -1400,10 +1400,11 @@ body.bnav[data-view]:not([data-view="board"]) header .htext{padding-right:104px}
 .days-head h2{font-size:26px;text-transform:uppercase;letter-spacing:.03em}
 #daysHint{position:relative;margin-top:14px;padding:12px 14px;border:2px solid var(--outline);border-radius:16px;background:var(--card);color:var(--ink);box-shadow:0 4px 0 var(--outline)}
 /* Home: four big buttons with a picture each */
-.home-btns{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.home-btns{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px}
 .home-btns .btn{min-height:58px;padding:6px 2px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;font-size:13px}
 .home-btns .btn::before{font-size:22px;line-height:1;letter-spacing:0}
-#villBtn::before{content:"🏘️"}#bagBtn::before{content:"🎒"}#decoBtn::before{content:"🛍️"}#rankBtn::before{content:"🏆"}
+#villBtn::before{content:"🏘️"}#bagBtn::before{content:"🎒"}#decoBtn::before{content:"🛍️"}#rankBtn::before{content:"🏆"}#worldBtn::before{content:"🌍"}
+.w3d-frame{position:fixed;inset:0;width:100%;height:100%;border:0;z-index:200;background:#281a0d}
 .home-btns .btn[aria-pressed="true"]{background:var(--gold);color:var(--gold-ink);border-color:var(--gold-edge);box-shadow:0 3px 0 var(--gold-edge)}
 .home-sub{font:800 15px/1.2 var(--f-display);text-transform:uppercase;letter-spacing:.04em}
 @media (prefers-reduced-motion:reduce){#segRow .bn-ic,#segRow svg{animation:none!important}.btn,.lbtn,.icon-btn,.chip,.calday,header .coinbtn{transition:none}}
@@ -1522,6 +1523,7 @@ body.bnav[data-view]:not([data-view="board"]) header .htext{padding-right:104px}
         <button class="btn ghost" id="bagBtn" type="button" aria-pressed="false">Bag<span id="bagCount"></span></button>
         <button class="btn ghost" id="decoBtn" type="button" aria-pressed="false">Shop</button>
         <button class="btn ghost" id="rankBtn" type="button">Ranks</button>
+        <button class="btn ghost" id="worldBtn" type="button" aria-label="Cave World in 3D, first look">3D</button>
       </div>
     </div>
     <div class="bagpanel" id="bagPanel" hidden>
@@ -1654,7 +1656,7 @@ body.bnav[data-view]:not([data-view="board"]) header .htext{padding-right:104px}
     <span>Tap <b>⚡ Zap</b> on a cave-mate to buzz their phone. Once every 10 minutes per person.</span>
     <span>Twice a day, at random times, everyone's phone rings. Film 2 to 4 seconds of what you're doing; it all lands in <b>Days</b>.</span>
     </details>
-    <span>v1.0</span>
+    <span>v1.1</span>
   </div>
 </div>
 
@@ -3592,6 +3594,12 @@ function renderRanks(d){
   }
 }
 $("rankBtn").addEventListener("click",openRanks);
+// v1.1: the 3D Cave World first look (Godot, world-godot/) opens full screen over the app; its BACK posts caveWorld:"close"
+$("worldBtn").addEventListener("click",()=>{
+  const f=document.createElement("iframe");f.className="w3d-frame";f.title="Cave World, 3D first look";f.allow="autoplay";f.src="/world-godot/index.html";
+  const onMsg=(e)=>{if(e.origin===location.origin&&e.source===f.contentWindow&&e.data&&e.data.caveWorld==="close"){removeEventListener("message",onMsg);f.remove();}};
+  addEventListener("message",onMsg);document.body.appendChild(f);
+});
 $("rankClose").addEventListener("click",()=>{$("rankSheet").hidden=true;});
 
 /* ================= the village (v50): buildings the cave pays for together ================= */
@@ -5617,6 +5625,11 @@ $("shareVid").addEventListener("click",async()=>{
 // Each entry: version, when it went out (Singapore time), what changed, and an optional short comic.
 // Add new updates at the top. Your monster hops in the News button until the newest one has been opened.
 const NEWS=[
+  {id:"v1.1-world",v:"v1.1",at:"2026-12-21T19:00",title:"Cave World, a first look in 3D",changes:[
+    "Home has a new 🌍 3D button: the whole cave as a floating block island, everyone's house on their own plot around the station, and a train going round.",
+    "Tap your plot to stack wood, stone or glass. FIRE lobs a cannonball at a neighbour, and blocks fly.",
+    "The sky follows Singapore time, and monsters type at their desks until they clock out. Nothing is saved yet: say what you think."],panels:[
+    {art:"village",title:"3D world",text:"A first look at the cave as one block island."}]},
   {id:"v101-playful",v:"v1.0",at:"2026-12-21T17:00",title:"A more playful look",changes:[
     "Chunky buttons that squash when you tap them, and cards with a bold outline.",
     "Friends' cards are about a third shorter, so more of the cave fits on one screen.",
