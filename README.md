@@ -1,4 +1,4 @@
-# Clock-out Countdown · v101.0
+# Clock-out Countdown · v1.0
 
 A phone app (PWA) where friends live together in a **cave** and count down to clock-out.
 
@@ -297,6 +297,8 @@ All the numbers are in `COINS` and `SHOP` at the top of `netlify/lib/handler.mjs
 **v100.** The Godot trial, after Terry's first go (it feels better; asked for a richer loading screen and clearer ammo switching). `siege-godot/shell.html` is a custom web shell (`html/custom_html_shell`): sky, hills, a cannon lobbing shots at a wobbling house, a fuse-and-bomb progress bar with MB loaded, rotating tips, a fade-out when the engine is ready, and a plain error card if the browser can't run it; animations stop under reduced motion. In the game the single ammo button became two `AmmoSlot`s (a drawn iron ball and bomb, the loaded one gold with a LOADED tag; keys 1 and 2 too); switching pops the slot, plays a clunk, shows "BOMB LOADED!" at the cannon and slides the shot into the barrel, where the loaded shot now always peeks out. The house pops in piece by piece from the bottom up when it loads.
 
 **v101.** A playful, game-like skin over the app, after Terry asked for less website and more game (and didn't like the coins in the bottom bar). One CSS block at the end of the main style (`--outline`, `--drop`, `--gold`): cards and buttons get thick outlines and a solid drop that squashes on tap; the coin pill (`#coinBtn`) moved from `#segRow` into the header's top right (hidden outside a cave), and the bottom bar is back to five slots with the open view on a gold token that hops. Person cards are a grid with the monster in a tinted tile on the left and the zap and kopi buttons on the same row as the time left, about a third shorter. Days: outlined tiles, grey weekends, today on gold, future days dashed, the empty hint as a bubble. Home: the four buttons are big tiles with an emoji each. Dark mode uses near-black outlines.
+
+**v1.0.** The version count starts again (Terry, 21 Dec 2026: past 100 was too many). v1.0 is v101 plus this reset; from here small builds go v1.1, v1.2… and a big change moves to v2.0. The paragraphs above keep their old numbers. The service worker cache name follows `VERSION`, so phones still update. The News week label shows only the new number when a week spans the restart.
 
 **Fluff's Cloud Shield (v50).** Fluff's power is now Cloud Shield (it keeps the weather too): zaps take 20% less of a Fluff's coins at Lv1, 40% less at Lv2, and at Lv3 the first grab of each day is blocked entirely.
 

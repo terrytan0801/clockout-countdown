@@ -1654,7 +1654,7 @@ body.bnav[data-view]:not([data-view="board"]) header .htext{padding-right:104px}
     <span>Tap <b>⚡ Zap</b> on a cave-mate to buzz their phone. Once every 10 minutes per person.</span>
     <span>Twice a day, at random times, everyone's phone rings. Film 2 to 4 seconds of what you're doing; it all lands in <b>Days</b>.</span>
     </details>
-    <span>v101.0</span>
+    <span>v1.0</span>
   </div>
 </div>
 
@@ -5617,11 +5617,12 @@ $("shareVid").addEventListener("click",async()=>{
 // Each entry: version, when it went out (Singapore time), what changed, and an optional short comic.
 // Add new updates at the top. Your monster hops in the News button until the newest one has been opened.
 const NEWS=[
-  {id:"v101-playful",v:"v101.0",at:"2026-12-21T17:00",title:"A more playful look",changes:[
+  {id:"v101-playful",v:"v1.0",at:"2026-12-21T17:00",title:"A more playful look",changes:[
     "Chunky buttons that squash when you tap them, and cards with a bold outline.",
     "Friends' cards are about a third shorter, so more of the cave fits on one screen.",
     "Your coins sit at the top right now, out of the bottom bar.",
-    "Days: bigger tiles, grey weekends, today in gold. Home: big Village, Bag, Shop and Ranks buttons."],panels:[
+    "Days: bigger tiles, grey weekends, today in gold. Home: big Village, Bag, Shop and Ranks buttons.",
+    "Version numbers start again at 1.0: we passed 100."],panels:[
     {art:"smooth",title:"Playful",text:"Bolder cards and buttons, coins up top."}]},
   {id:"v100-godot",v:"v99.0–100.0",at:"2026-12-21T15:00",title:"Siege, Godot trial",changes:[
     "Try Siege built in a real game engine (Godot): tap ⚔️ Siege, then 🧪 Godot trial. It's a practice raid on a cave-mate's house: drag to aim, hold FIRE, let go. Iron balls and bombs, screen shake, flying chips and sound. Nothing is saved: no coins, no ammo, no raid. The first time it loads about 8 MB, with its own loading screen: a cannon shelling a house while a fuse burns down, and tips.",
@@ -5939,7 +5940,7 @@ function newsWeeks(){
 function openNews(){
   const fresh=lsGet(LS_NEWS)!==NEWS[0].id, box=$("newsPages");box.replaceChildren();
   newsWeeks().forEach(({items},i)=>{
-    const top=items[0], first=items[items.length-1].v.split("–")[0], lastV=top.v.split("–").pop(), ver=first===lastV?first:`${first}–${lastV.replace(/^v/,"")}`;
+    const top=items[0], first=items[items.length-1].v.split("–")[0], lastV=top.v.split("–").pop(), ver=first===lastV||parseFloat(first.slice(1))>parseFloat(lastV.slice(1))?lastV:`${first}–${lastV.replace(/^v/,"")}`; // v1.0 restarted the count: a week spanning the restart shows only the new number
     const pg=document.createElement("article");pg.className="npage";pg.setAttribute("aria-label",`${ver}: ${items.map(n=>n.title).join("; ")}`);
     const h=document.createElement("div");h.className="nhead";
     const v=document.createElement("span");v.className="nver";v.textContent=ver;h.appendChild(v);

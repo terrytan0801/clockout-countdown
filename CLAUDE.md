@@ -9,9 +9,10 @@ Netlify (site `splendid-gnome-120c81`). README.md has the full history, one para
 - Talk to Terry in Chinese. The app's UI text is English.
 - When something is unclear, ask a multiple-choice question. Don't make things up.
 - "情况A 开始" means read-only: look, explain and suggest, but change or push nothing until "结束情况A".
-- Every build bumps the version in four places: the footer `<span>vNN.0</span>` in `public/index.html`,
-  `VERSION` in `public/sw.js`, `version` in `package.json`, and the title line of `README.md`. Add a README
-  paragraph for the version.
+- Every build bumps the version in four places: the footer `<span>v1.N</span>` in `public/index.html`,
+  `VERSION` in `public/sw.js`, `version` in `package.json` (`1.N.0`), and the title line of `README.md`. Add a README
+  paragraph for the version. Numbering restarted at v1.0 on 21 Dec 2026 (after v101): a normal build goes to the
+  next minor (v1.1, v1.2…); a big change moves to the next major (v2.0) only when Terry agrees.
 - User-visible changes get a News entry (the `NEWS` array in `public/index.html`, newest first) with comic
   panels (`panelArt` cases). Keep News short: merge related updates into one entry.
 - Work on the `dev` branch and push it. Merge `dev` into `main` (fast-forward) and push `main` only when Terry
