@@ -36,6 +36,11 @@
 //   wplot/<pid>                 {cells:[[x,y,z,v]], at}  what someone has built on their 16x16 plot; v is a material, or
 //                               piece/material/turn (furniture: piece/x/turn). No record yet = the starter house the game draws
 //   wrev/<cid>                  {rv} changes whenever a plot in the cave changes, so the world can ask "still the same?"
+//   wheal/<cid>/<pid>/<at>-<rand>  {cells}  v1.6: blocks a raid knocked off <pid>'s plot; they come back WORLD.heal after <at>
+//   wshot/<pid>/<day>/<ts>-<rand>  0        v1.6: a shell that hit a cave-mate's house (WORLD.shotsPerDay a day)
+//   wwind/<pid>                 {x,z}      v1.6: the wind for that person's next shot (the server picks it, not the phone)
+//   wpush/<to>/<from>           {at}       v1.6: last "your house was hit" push, at most one an hour per shooter
+//   wonline/<cid>               {<pid>: at} v1.6: when each person last had Cave World open (asked every 8 s)
 //   vapid                      {publicKey, privateKey}
 //   meta/v9                    marks the v8 -> v9 migration as done
 //   clip/<cid>/<day>/<slot>     video bytes (metadata: {type})          Cave Calendar; slot = <pid>.<ring 0-3>
@@ -99,7 +104,56 @@ export const HOME_KINDS = Object.keys(SHOP);
 // How monster coins are earned and lost. Change the numbers here to rebalance.
 // v1.5: Cave World plots. The game (world-godot/main.gd) uses the same pieces and limits.
 export const WORLD = { plot: 16, maxH: 16, mats: ["wood", "stone", "brick", "glass", "white", "dark", "roof", "leaf", "gold"],
-  shapes: ["slab", "stairs", "fence", "pillar"], furniture: ["window", "door", "table", "chair", "bed", "lamp", "plant", "shelf"] };
+  shapes: ["slab", "stairs", "fence", "pillar"], furniture: ["window", "door", "table", "chair", "bed", "lamp", "plant", "shelf"],
+  // v1.6 raids: the server flies every shell itself with these numbers (main.gd has the same ones)
+  slots: [[95, 80], [68, 96], [122, 94], [285, 82], [148, 82], [312, 97], [232, 84], [257, 100], [202, 96], [42, 86]],
+  grav: 18, vmin: 12, vmax: 58, dt: 1 / 60, maxSteps: 720, blast: 2.6, island: 150, maxWind: 5,
+  heal: 2 * 3600 * 1000, shotsPerDay: 10, onlineMs: 25000 };
+const roundGd = (v) => Math.sign(v) * Math.round(Math.abs(v)); // Godot's roundf: halves away from zero
+export const plotOrigin = (i) => {
+  const [deg, d] = WORLD.slots[i], a = (deg * Math.PI) / 180;
+  return [roundGd(Math.cos(a) * d - WORLD.plot / 2), roundGd(Math.sin(a) * d - WORLD.plot / 2)];
+};
+/** Flies one shell. plots: [{origin:[x,z], cells:Set("x,y,z")}]; from is plot <from>'s cannon. Returns the step it burst
+ *  on (or stepCap if that comes first) and where, or null if it left the island. */
+export function flyShell(plots, from, { yaw, elev, power }, wind, stepCap = WORLD.maxSteps) {
+  const W = WORLD, e = (elev * Math.PI) / 180, [ox, oz] = plotOrigin(from);
+  const dir = [-Math.sin(yaw) * Math.cos(e), Math.sin(e), -Math.cos(yaw) * Math.cos(e)];
+  const sp = W.vmin + (W.vmax - W.vmin) * power;
+  let p = [ox + 2.5 + dir[0] * 1.9, 1 + dir[1] * 1.9, oz + 14.5 + dir[2] * 1.9], v = dir.map((c) => c * sp);
+  for (let step = 1; step <= Math.min(stepCap, W.maxSteps); step++) {
+    v = [v[0] + wind.x * W.dt, v[1] - W.grav * W.dt, v[2] + wind.z * W.dt];
+    const n = [p[0] + v[0] * W.dt, p[1] + v[1] * W.dt, p[2] + v[2] * W.dt];
+    const flat = Math.hypot(n[0], n[2]);
+    const hit = n[1] <= 0.3 || plots.some((pl) => pl && pl.cells.has(`${Math.floor(n[0] - pl.origin[0])},${Math.floor(n[1])},${Math.floor(n[2] - pl.origin[1])}`));
+    if (hit && flat < W.island - 0.5) return { step, at: n };
+    if (flat > W.island + 40 || n[1] < -60) return null;
+    if (step === stepCap) return { step, at: n };
+    p = n;
+  }
+  return null;
+}
+/** Blows a hole at <at>: cells within WORLD.blast go, then anything no longer joined to the ground falls. Returns the
+ *  cells removed, as [x,y,z,v]. Changes plot.cells (Set) and plot.list (the [x,y,z,v] array) in place. */
+export function blastPlot(plot, at) {
+  const [ox, oz] = plot.origin, r = WORLD.blast, gone = new Set();
+  for (const [x, y, z] of plot.list) if (Math.hypot(ox + x + 0.5 - at[0], y + 0.5 - at[1], oz + z + 0.5 - at[2]) <= r) gone.add(`${x},${y},${z}`);
+  if (!gone.size) return [];
+  const left = new Set([...plot.cells].filter((k) => !gone.has(k))), held = new Set(), stack = [];
+  for (const k of left) if (k.split(",")[1] === "0") { held.add(k); stack.push(k); }
+  while (stack.length) {
+    const [x, y, z] = stack.pop().split(",").map(Number);
+    for (const [dx, dy, dz] of [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]]) {
+      const k = `${x + dx},${y + dy},${z + dz}`;
+      if (left.has(k) && !held.has(k)) { held.add(k); stack.push(k); }
+    }
+  }
+  const removed = plot.list.filter(([x, y, z]) => !held.has(`${x},${y},${z}`));
+  plot.list = plot.list.filter(([x, y, z]) => held.has(`${x},${y},${z}`));
+  plot.cells = held;
+  return removed;
+}
+const newWind = () => { const a = Math.random() * 2 * Math.PI, m = Math.round(Math.random() * WORLD.maxWind * 10) / 10; return { x: Math.round(Math.cos(a) * m * 100) / 100, z: Math.round(Math.sin(a) * m * 100) / 100 }; };
 export function cleanPlot(cells) {
   const W = WORLD;
   if (!Array.isArray(cells) || cells.length > W.plot * W.plot * W.maxH) return null;
@@ -299,6 +353,26 @@ export function makeApp({ store, webpush, now = () => Date.now(), adminKey = nul
   const stats = makeStats({ store, now, adminKey });
   cache.sessions ||= new Map(); cache.streak ||= new Map(); cache.settled ||= new Map();
   // Work the reply doesn't depend on (stats, tidying up). With waitUntil it runs after the reply has gone.
+  // v1.6: blocks knocked off by raids come back WORLD.heal later, where nothing has been built since. Returns true if any did.
+  async function healDue(cid, members, t) {
+    const due = (await keys(`wheal/${cid}/`)).filter((k) => t - Number(k.split("/")[3].split("-")[0]) >= WORLD.heal);
+    if (!due.length) return false;
+    const inCave = new Set(members.map((p) => p.id)), byPid = {};
+    for (const k of due) (byPid[k.split("/")[2]] ||= []).push(k);
+    await Promise.all(Object.entries(byPid).map(async ([pid, ks]) => {
+      if (inCave.has(pid)) {
+        const w = await getJSON(`wplot/${pid}`), cells = w ? w.cells : [], taken = new Set(cells.map(([x, y, z]) => `${x},${y},${z}`));
+        for (const k of ks) for (const c of (await getJSON(k))?.cells || []) {
+          const key = `${c[0]},${c[1]},${c[2]}`;
+          if (!taken.has(key) && cells.length < WORLD.plot * WORLD.plot * WORLD.maxH) { taken.add(key); cells.push(c); }
+        }
+        await store.setJSON(`wplot/${pid}`, { cells, at: t });
+      }
+      await Promise.all(ks.map((k) => store.delete(k)));
+    }));
+    await store.setJSON(`wrev/${cid}`, { rv: rv() });
+    return true;
+  }
   const later = (ctx, p) => {
     const q = Promise.resolve(p).catch((e) => console.error("later", e));
     if (ctx && typeof ctx.waitUntil === "function") { ctx.waitUntil(q); return null; }
@@ -998,7 +1072,7 @@ export function makeApp({ store, webpush, now = () => Date.now(), adminKey = nul
       await store.delete(`cave/${cid}`);
       await Promise.all([...(await keys(`chat/${cid}/`)), ...(await keys(`ctc/${cid}/`)), ...(await keys(`react/${cid}/`)), ...(await keys(`hi/${cid}/`)), ...(await keys(`tank/${cid}/`)),
         ...(await keys(`don/${cid}/`)), ...(await keys(`built/${cid}/`)), ...(await keys(`kopi/${cid}/`)), ...(await keys(`cfund/${cid}/`)), ...(await keys(`cfunded/${cid}/`)), ...(await keys(`builtlock/${cid}/`)), ...(await keys(`plot/${cid}/`)), ...(await keys(`pw/${cid}/`)),
-        `chatlast/${cid}`, `chatre/${cid}`, `ver/${cid}`, `homerev/${cid}`, `wrev/${cid}`].map((k) => store.delete(k)));
+        `chatlast/${cid}`, `chatre/${cid}`, `ver/${cid}`, `homerev/${cid}`, `wrev/${cid}`, `wonline/${cid}`, ...(await keys(`wheal/${cid}/`))].map((k) => store.delete(k)));
       await dropCaveClips(cid);
       return null;
     }
@@ -1284,7 +1358,7 @@ export function makeApp({ store, webpush, now = () => Date.now(), adminKey = nul
             await stats.forget(me.id);
             await store.delete(`lvl/${me.id}`);
             await Promise.all([...(await keys(`led/${me.id}/`)), ...(await keys(`paid/${me.id}/`)), ...(await keys(`work/${me.id}/`)), ...(await keys(`bag/${me.id}/`)), `coinbase/${me.id}`, `wv/${me.id}`, `cast/${me.id}`,
-              ...(await keys(`hbroken/${me.id}/`)), ...(await keys(`inv/${me.id}/`)), ...(await keys(`raid/${me.id}/`)), `house/${me.id}`, `wplot/${me.id}`].map((k) => store.delete(k)));
+              ...(await keys(`hbroken/${me.id}/`)), ...(await keys(`inv/${me.id}/`)), ...(await keys(`raid/${me.id}/`)), `house/${me.id}`, `wplot/${me.id}`, `wwind/${me.id}`, ...(await keys(`wshot/${me.id}/`))].map((k) => store.delete(k)));
             await Promise.all((await keys(`leave/${me.id}/`)).flatMap((k) => [store.delete(k), store.delete(`dayoff/${k.split("/")[2]}/${me.id}`)]));
             await Promise.all((await keys(`al/${me.id}/`)).map((k) => store.delete(k)));
             const ownsName = (await getJSON(`uname/${nameKey(me.name)}`)) === me.id;
@@ -1598,17 +1672,61 @@ export function makeApp({ store, webpush, now = () => Date.now(), adminKey = nul
       }
 
       /* ---------- Cave World (v1.5): everyone's plot in the 3D world ---------- */
-      if (route === "world" || route === "world/plot") {
+      if (route === "world" || route.startsWith("world/")) {
         if (!me.cave) return json({ error: "Join a cave first." }, 409);
         const cid = me.cave;
         if (route === "world" && method === "GET") {
           const seen = url.searchParams.get("rv"), wr = (await getJSON(`wrev/${cid}`))?.rv || "0";
-          if (seen && seen === wr) return json({ same: true, rv: wr });
-          const plots = await Promise.all((await caveMembers(cid)).map(async (p) => {
+          const t = now(), [members, onl] = await Promise.all([caveMembers(cid), getJSON(`wonline/${cid}`, {})]);
+          if (!onl[me.id] || t - onl[me.id] > 10000) await store.setJSON(`wonline/${cid}`, { ...onl, [me.id]: t }); // shortcut: two people writing at once can drop one; it heals on the next ask
+          let wind = await getJSON(`wwind/${me.id}`);
+          if (!wind) { wind = newWind(); await store.setJSON(`wwind/${me.id}`, wind); }
+          const extra = { wind, online: members.filter((p) => p.id === me.id || t - (onl[p.id] || 0) < WORLD.onlineMs).map((p) => p.id),
+            shotsLeft: Math.max(0, WORLD.shotsPerDay - (await keys(`wshot/${me.id}/${sgDay(t)}/`)).length) };
+          const wr2 = (await healDue(cid, members, t)) ? (await getJSON(`wrev/${cid}`))?.rv || "0" : wr;
+          if (seen && seen === wr2) return json({ same: true, rv: wr2, ...extra });
+          const plots = await Promise.all(members.map(async (p) => {
             const w = await getJSON(`wplot/${p.id}`);
             return w ? { pid: p.id, cells: w.cells, at: w.at } : null;
           }));
-          return json({ rv: wr, plots: plots.filter(Boolean) });
+          return json({ rv: wr2, plots: plots.filter(Boolean), ...extra });
+        }
+        if (route === "world/shoot" && method === "POST") { // v1.6: the server flies the shell and decides what breaks
+          const yaw = Number(body.yaw), elev = Number(body.elev), power = Number(body.power), cap = Number.isInteger(body.step) ? body.step : WORLD.maxSteps;
+          if (!Number.isFinite(yaw) || !(elev >= 5 && elev <= 80) || !(power >= 0 && power <= 1) || !(cap >= 1)) return json({ error: "That shot doesn't make sense." }, 400);
+          const t = now(), day = sgDay(t), members = (await caveMembers(cid)).slice(0, WORLD.slots.length), from = members.findIndex((p) => p.id === me.id);
+          if (from < 0) return json({ error: "You don't have a plot yet." }, 409);
+          await healDue(cid, members, t);
+          const [wind, shots, recs] = await Promise.all([getJSON(`wwind/${me.id}`, { x: 0, z: 0 }), keys(`wshot/${me.id}/${day}/`), Promise.all(members.map((p) => getJSON(`wplot/${p.id}`)))]);
+          const plots = recs.map((w, i) => w ? { origin: plotOrigin(i), list: w.cells, cells: new Set(w.cells.map(([x, y, z]) => `${x},${y},${z}`)) } : null);
+          const shell = flyShell(plots, from, { yaw, elev, power }, wind, cap);
+          const next = newWind();
+          await store.setJSON(`wwind/${me.id}`, next);
+          const hits = [], limited = shots.length >= WORLD.shotsPerDay;
+          if (shell && !limited) {
+            for (let i = 0; i < plots.length; i++) {
+              if (!plots[i] || i === from) continue; // your own shells don't break your own house
+              const removed = blastPlot(plots[i], shell.at);
+              if (removed.length) hits.push({ i, removed });
+            }
+          }
+          if (hits.length) {
+            const id = `${String(t).padStart(13, "0")}-${randomBytes(3).toString("hex")}`;
+            await Promise.all([store.setJSON(`wrev/${cid}`, { rv: rv() }), store.setJSON(`wshot/${me.id}/${day}/${id}`, 0),
+              ...hits.flatMap(({ i, removed }) => [store.setJSON(`wplot/${members[i].id}`, { cells: plots[i].list, at: t }),
+                store.setJSON(`wheal/${cid}/${members[i].id}/${id}`, { cells: removed })])]);
+            const pushes = Promise.all(hits.map(async ({ i, removed }) => {
+              const to = members[i], last = await getJSON(`wpush/${to.id}/${me.id}`);
+              if (last && t - last.at < 3600 * 1000) return;
+              await store.setJSON(`wpush/${to.id}/${me.id}`, { at: t });
+              await sendPush(to.id, { title: `💥 ${me.name} hit your house!`, body: `${removed.length} blocks knocked off. They grow back in 2 hours.`, tag: `world-${me.id}`, url: "/" });
+            }));
+            const bg = later(ctx, pushes);
+            if (bg) await bg;
+          }
+          return json({ step: shell ? shell.step : null, at: shell ? shell.at : null, limited, wind: next,
+            shotsLeft: Math.max(0, WORLD.shotsPerDay - shots.length - (hits.length ? 1 : 0)),
+            hits: hits.map(({ i, removed }) => ({ pid: members[i].id, name: members[i].name, blocks: removed.length })) });
         }
         if (route === "world/plot" && method === "POST") { // save my whole plot (free while it's a first look)
           const cells = cleanPlot(body.cells);

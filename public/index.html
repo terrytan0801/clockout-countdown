@@ -1656,7 +1656,7 @@ body.bnav[data-view]:not([data-view="board"]) header .htext{padding-right:104px}
     <span>Tap <b>⚡ Zap</b> on a cave-mate to buzz their phone. Once every 10 minutes per person.</span>
     <span>Twice a day, at random times, everyone's phone rings. Film 2 to 4 seconds of what you're doing; it all lands in <b>Days</b>.</span>
     </details>
-    <span>v1.5</span>
+    <span>v1.6</span>
   </div>
 </div>
 
@@ -5628,7 +5628,7 @@ $("shareVid").addEventListener("click",async()=>{
 // Each entry: version, when it went out (Singapore time), what changed, and an optional short comic.
 // Add new updates at the top. Your monster hops in the News button until the newest one has been opened.
 const NEWS=[
-  {id:"v1.1-world",v:"v1.1–1.5",at:"2026-12-22T11:00",title:"Cave World, a first look in 3D",changes:[
+  {id:"v1.6-world",v:"v1.1–1.6",at:"2026-12-22T11:30",title:"Cave World, a first look in 3D",changes:[
     "Home has a new 🌍 3D button: the whole cave as a floating block island, everyone's house on their own plot around the station, and a train going round.",
     "Tap your plot to stack wood, stone or glass. FIRE lobs a cannonball at a neighbour, and blocks fly.",
     "The sky follows Singapore time, and monsters type at their desks until they clock out. Nothing is saved yet: say what you think.",
@@ -5637,8 +5637,11 @@ const NEWS=[
     "Now you aim by hand: FIRE puts you behind the cannon, drag to turn and raise it, hold FIRE to charge, and watch the wind. The city is full of offices, a mall, hospital, school, park, hawker centre and cars, and all of it can be blown up.",
     "Build with slabs, stairs, fences, windows, doors and furniture, and try the four looks (LOOK button).",
     "The Home tab now opens the 3D world. 2D HOME, top left, takes you to the old home.",
-    "What you build now saves, and your cave-mates see it within a few seconds. Shots don't save yet. The trees out in the countryside can be blown down too."],panels:[
-    {art:"village",title:"3D world",text:"A first look at the cave as one block island."}]},
+    "What you build now saves, and your cave-mates see it within a few seconds. Shots don't save yet. The trees out in the countryside can be blown down too.",
+    "Shots are real now: hit a cave-mate's house and the blocks come off on their screen too, with a 💥 notification. They grow back in 2 hours, and you get 10 house hits a day (the city and trees don't count).",
+    "Tap to place a block, hold to break it. A green ONLINE tag shows who's here right now. Your monsters look like themselves, townsfolk walk the streets (and go flying), and there's a new loading screen."],panels:[
+    {art:"village",title:"3D world",text:"A first look at the cave as one block island."},
+    {art:"raid",title:"Raids",text:"Hit a friend's house and the blocks fly off on their screen too."}]},
   {id:"v101-playful",v:"v1.0",at:"2026-12-21T17:00",title:"A more playful look",changes:[
     "Chunky buttons that squash when you tap them, and cards with a bold outline.",
     "Friends' cards are about a third shorter, so more of the cave fits on one screen.",
@@ -5904,6 +5907,7 @@ function panelArt(kind){
     case "site":add(svgEl(`<svg viewBox="0 0 120 100" style="width:40%">${VILLAGE.site(.55)}</svg>`),small(me),burstEl("+100",{top:"10px",right:"14px"}));break;
     case "planner":add(svgEl(`<svg viewBox="0 0 120 100" style="width:42%">${VILLAGE.BUILD.planner.svg}</svg>`),small(me),burstEl("4 DAYS",{top:"10px",right:"14px"}));break;
     case "together":add(small(me),small(crew[0]),small(crew[1]),burstEl("🌴",{top:"10px",right:"20px"}));break;
+    case "raid":{const z=propEl("bolt","prop shake");z.style.color="var(--zap)";add(small(me),z,small(crew[0],"tired"),burstEl("BOOM!",{top:"14px",right:"16px"}));break;}
     case "village":add(svgEl(`<svg viewBox="0 0 120 100" style="width:38%">${VILLAGE.BUILD.scaffold.svg}</svg>`),small(me),small(crew[0]),burstEl("+500",{top:"10px",right:"14px"}));break;
     case "farm":add(svgEl(`<svg viewBox="0 0 60 60" style="width:26%">${VILLAGE.plant("tomato","ripe",1)}</svg>`),small(me),svgEl(`<svg viewBox="0 0 100 100" style="width:30%">${VILLAGE.VEGGIE}</svg>`));break;
     case "harbor":add(svgEl(`<svg viewBox="0 0 120 100" style="width:40%">${VILLAGE.BUILD.harbor.svg}</svg>`),svgEl(`<svg viewBox="0 0 100 60" style="width:40%">${VILLAGE.SEA_FISH.whaleshark.svg}</svg>`));break;

@@ -2,61 +2,87 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, user-scalable=no, initial-scale=1.0">
+<meta name="viewport" content="width=device-width, user-scalable=no, initial-scale=1.0, viewport-fit=cover">
 <title>Cave World</title>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@800&display=swap">
-<!-- v100: Siege's own loading screen while the engine downloads: a cannon lobbing shots at a house, a burning fuse for
-     the progress, and tips. Replaces Godot's plain progress bar. -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Lilita+One&family=Barlow+Semi+Condensed:wght@700;800&display=swap">
+<!-- v1.6: Cave World's own cover while the engine downloads: a floating block island with the cave's monsters on it,
+     a chunky game logo, a striped loading bar and tips. (Was Siege's cannon scene.) -->
 <style>
 html,body,#canvas{margin:0;padding:0;border:0}
-body{background:#281a0d;overflow:hidden;touch-action:none;color:#fff;font-family:"Barlow Semi Condensed",system-ui,sans-serif}
+body{background:#4aa6e0;overflow:hidden;touch-action:none;color:#fff;font-family:"Barlow Semi Condensed",system-ui,sans-serif}
 #canvas{display:block}
 #canvas:focus{outline:none}
-#load{position:absolute;inset:0;overflow:hidden;background:linear-gradient(#5fb4e8,#cfeefb 78%);transition:opacity .45s ease}
-#load.done{opacity:0;pointer-events:none}
-.sun{position:absolute;right:14%;top:12%;width:13vh;height:13vh;border-radius:50%;background:#fff3b0;box-shadow:0 0 0 3vh rgba(255,243,176,.25),0 0 0 7vh rgba(255,243,176,.12)}
-.cloud{position:absolute;width:18vh;height:6vh;background:#fff;border-radius:6vh;opacity:.92;animation:drift 38s linear infinite}
-.cloud::before,.cloud::after{content:"";position:absolute;background:#fff;border-radius:50%}
-.cloud::before{width:8vh;height:8vh;left:3vh;top:-4vh}
-.cloud::after{width:6vh;height:6vh;left:9vh;top:-2.6vh}
-.c1{top:14%;left:-20%}.c2{top:26%;left:-60%;animation-duration:52s;transform:scale(.7)}.c3{top:8%;left:-110%;animation-duration:46s}
-@keyframes drift{to{translate:220vw 0}}
-.hills{position:absolute;left:0;bottom:0;width:100%;height:100%}
-.ground{position:absolute;left:0;right:0;bottom:0;height:13%;background:#7a4f2a;border-top:1.6vh solid #5aa84f}
-.scene{position:absolute;left:50%;bottom:13%;width:150vh;height:40vh;transform:translateX(-50%)}
-.cannon{position:absolute;left:4%;bottom:0;width:22vh}
-.house{position:absolute;right:4%;bottom:0;width:26vh;animation:wobble 1.8s ease-in-out infinite;transform-origin:50% 100%}
-@keyframes wobble{0%,46%,100%{rotate:0deg}52%{rotate:-2.5deg}60%{rotate:1.5deg}68%{rotate:0deg}}
-/* the shot: x moves steadily, y goes up then falls, so together they make an arc */
-.shotx{position:absolute;left:14%;bottom:21%;width:3.4vh;height:3.4vh;animation:sx 1.8s linear infinite}
-.shoty{width:100%;height:100%;border-radius:50%;background:#3c4148;border:.5vh solid #111418;box-sizing:border-box;animation:sy 1.8s infinite}
-@keyframes sx{0%{translate:0 0;opacity:1}46%{translate:96vh 0;opacity:1}47%,100%{translate:96vh 0;opacity:0}}
-@keyframes sy{0%{translate:0 0;animation-timing-function:cubic-bezier(.33,.66,.66,1)}23%{translate:0 -26vh;animation-timing-function:cubic-bezier(.33,0,.66,.33)}46%,100%{translate:0 6vh}}
-.puff{position:absolute;left:14%;bottom:22%;width:6vh;height:6vh;border-radius:50%;background:rgba(240,235,225,.9);animation:puff 1.8s ease-out infinite;scale:0}
-@keyframes puff{0%{scale:.3;opacity:1}12%{scale:1.4;opacity:.7}24%,100%{scale:1.8;opacity:0}}
-.bang{position:absolute;right:13%;bottom:18%;width:12vh;height:12vh;border-radius:50%;background:radial-gradient(#fff6c8 20%,#ffb347 45%,rgba(229,56,59,0) 70%);scale:0;animation:bang 1.8s ease-out infinite}
-@keyframes bang{0%,45%{scale:0;opacity:0}47%{scale:.6;opacity:1}60%{scale:1.6;opacity:0}100%{scale:0;opacity:0}}
-.logo{position:absolute;left:0;right:0;top:9%;text-align:center}
-.logo b{display:inline-block;font-size:17vh;line-height:.9;letter-spacing:.05em;color:#ffd34d;rotate:-3deg;
-  text-shadow:0 .9vh 0 #3d2410,.6vh 0 0 #3d2410,-.6vh 0 0 #3d2410,0 -.6vh 0 #3d2410,.5vh .5vh 0 #3d2410,-.5vh .5vh 0 #3d2410;animation:bob 2.4s ease-in-out infinite}
-@keyframes bob{50%{translate:0 -1.2vh}}
-.logo small{display:block;margin-top:2vh;font-size:3.6vh;letter-spacing:.12em;text-shadow:0 .4vh 0 #3d2410,.3vh 0 0 #3d2410,-.3vh 0 0 #3d2410}
-/* progress: a fuse burning toward a bomb */
-.fuse{position:absolute;left:50%;bottom:3.2%;width:min(78vw,110vh);transform:translateX(-50%);display:flex;align-items:center;gap:2vh}
-.track{position:relative;flex:1;height:4.4vh;border-radius:3vh;background:rgba(40,24,10,.85);border:.6vh solid #3d2410;box-shadow:0 .7vh 0 #3d2410}
-.fill{position:absolute;left:.5vh;top:.5vh;bottom:.5vh;width:0;border-radius:2vh;background:linear-gradient(90deg,#ffd34d,#ff8a3d,#e5383b);transition:width .25s ease-out}
-.track.wait .fill{width:30%;animation:wait 1.2s ease-in-out infinite alternate}
-@keyframes wait{to{margin-left:calc(70% - 1vh)}}
-.spark{position:absolute;top:50%;left:0;width:3.6vh;height:3.6vh;margin:-1.8vh 0 0 -1.8vh;border-radius:50%;background:radial-gradient(#fff 25%,#ffd34d 50%,rgba(255,138,61,0) 72%);animation:flick .12s steps(2) infinite;transition:left .25s ease-out}
-.track.wait .spark{display:none}
-@keyframes flick{50%{scale:1.35}}
-.bomb{width:6.4vh;height:6.4vh;flex:none;border-radius:50%;background:#22252b;border:.6vh solid #111418;box-sizing:border-box;position:relative}
-.bomb::after{content:"";position:absolute;width:1.4vh;height:1.4vh;border-radius:50%;background:rgba(255,255,255,.35);left:1vh;top:1vh}
-.pct{position:absolute;left:0;right:0;bottom:11%;text-align:center;font-size:4.2vh;letter-spacing:.08em;text-shadow:0 .4vh 0 #3d2410,.3vh 0 0 #3d2410,-.3vh 0 0 #3d2410}
-.tip{position:absolute;left:50%;top:46%;transform:translateX(-50%);max-width:80vw;padding:1.2vh 3vh;border-radius:4vh;background:rgba(40,24,10,.72);font-size:3.4vh;text-align:center;transition:opacity .3s}
-.tip.out{opacity:0}
-#notice{display:none;position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);max-width:80vw;padding:3vh 4vh;border-radius:2vh;background:#fff3c4;color:#3d2410;border:.6vh solid #3d2410;font-size:3.6vh;text-align:center;z-index:2}
-@media (prefers-reduced-motion:reduce){#load *,#load *::before,#load *::after{animation:none!important}.shotx,.puff,.bang{display:none}}
+#load{position:absolute;inset:0;overflow:hidden;display:grid;grid-template-rows:auto 1fr auto;justify-items:center;align-items:center;
+  padding:max(3.5vh,env(safe-area-inset-top)) 4vw max(4vh,env(safe-area-inset-bottom));box-sizing:border-box;
+  background:radial-gradient(130% 75% at 50% 0%,#d4f0ff 0%,#8fd0f5 42%,#4aa6e0 100%);transition:opacity .5s ease,transform .5s ease}
+#load.done{opacity:0;transform:scale(1.05);pointer-events:none}
+/* sky */
+.cw-sun{position:absolute;right:9%;top:7%;width:15vmin;height:15vmin;border-radius:50%;background:#fff6c4;
+  box-shadow:0 0 0 3vmin rgba(255,246,196,.28),0 0 0 7vmin rgba(255,246,196,.13)}
+.cw-cloud{position:absolute;width:20vmin;height:6.5vmin;background:#fff;border-radius:6vmin;opacity:.95;animation:cwdrift 44s linear infinite}
+.cw-cloud::before,.cw-cloud::after{content:"";position:absolute;background:#fff;border-radius:50%}
+.cw-cloud::before{width:9vmin;height:9vmin;left:3vmin;top:-4.5vmin}
+.cw-cloud::after{width:6.5vmin;height:6.5vmin;left:10vmin;top:-3vmin}
+.c1{top:30%;left:-25%}.c2{top:62%;left:-70%;animation-duration:58s;scale:.7;opacity:.8}.c3{top:12%;left:-120%;animation-duration:50s;scale:.85}
+.c4{top:80%;left:-40%;animation-duration:36s;scale:1.3}
+@keyframes cwdrift{to{translate:230vw 0}}
+.cw-far{position:absolute;width:24vmin;opacity:.55;filter:saturate(.6) brightness(1.08)}
+.f1{left:4%;top:38%;animation:cwfloat 7s ease-in-out infinite}.f2{right:3%;top:58%;width:17vmin;animation:cwfloat 6s -2s ease-in-out infinite}
+/* the logo: chunky letters, each its own little tilt, dark outline and a gradient fill on top */
+.cw-title{position:relative;z-index:2;text-align:center;animation:cwbob 3.2s ease-in-out infinite;margin-top:1vh}
+.cw-word{display:flex;justify-content:center;line-height:.8}
+.cw-word span{position:relative;display:block;font:400 min(24vmin,150px)/.84 "Lilita One","Barlow Semi Condensed",sans-serif;color:#3d2410;
+  -webkit-text-stroke:min(3vmin,19px) #3d2410;text-shadow:0 min(2.2vmin,14px) 0 #3d2410,0 min(3.4vmin,21px) 0 rgba(25,12,4,.28);
+  rotate:var(--r,0deg);translate:0 var(--y,0);margin:0 -.01em}
+.cw-word span::after{content:attr(data-t);position:absolute;inset:0;-webkit-text-stroke:0;text-shadow:none;color:transparent;
+  background:linear-gradient(#fff8c9 0%,#ffe066 34%,#ffb52e 60%,#ff7b1c 100%);-webkit-background-clip:text;background-clip:text}
+.cw-word.w span{font-size:min(14vmin,88px);-webkit-text-stroke-width:min(2.2vmin,14px);text-shadow:0 min(1.6vmin,10px) 0 #3d2410,0 min(2.6vmin,16px) 0 rgba(25,12,4,.28);margin:0 .025em}
+.cw-word.w span::after{background:linear-gradient(#ffffff 0%,#e3f6ff 45%,#9fd8f7 100%);-webkit-background-clip:text;background-clip:text}
+.cw-word.w{margin-top:min(1.2vmin,8px)}
+.cw-sub{display:inline-block;margin-top:min(3vmin,20px);padding:min(1vmin,6px) min(2.6vmin,16px);border-radius:999px;background:#3d2410;
+  font:800 min(3.3vmin,20px)/1 "Barlow Semi Condensed",sans-serif;letter-spacing:.3em;text-indent:.3em;color:#ffe9a8}
+@keyframes cwbob{50%{translate:0 -1.1vmin}}
+/* the island */
+.cw-stage{position:relative;width:min(96vw,66vh,640px);aspect-ratio:1.2;display:grid;place-items:center;z-index:1}
+#island{width:100%;height:100%;overflow:visible;animation:cwfloat 5s ease-in-out infinite}
+@keyframes cwfloat{50%{translate:0 -1.6vmin}}
+.cw-hop{transform-box:fill-box;transform-origin:50% 100%;animation:cwhop 1.15s cubic-bezier(.3,0,.5,1) infinite}
+@keyframes cwhop{0%,100%{transform:translateY(0) scale(1.1,.9)}12%{transform:translateY(0) scale(.95,1.06)}45%{transform:translateY(-9px) scale(1,1)}
+  78%{transform:translateY(0) scale(1.02,.98)}}
+.cw-mon .m-body{fill:var(--mc)}.cw-mon .m-limb{stroke:var(--mc);stroke-width:7;stroke-linecap:round;fill:none}
+.cw-mon .m-eye{fill:#fff}.cw-mon .m-pupil{fill:#18231d}.cw-mon .m-line{stroke:#18231d;stroke-width:3;stroke-linecap:round;stroke-linejoin:round;fill:none}
+.cw-mon .m-shadow{fill:rgba(30,40,20,.22)}.cw-mon .m-cheek{fill:#fff;opacity:.45}.cw-mon .m-stem{fill:#f4ece0;stroke:#ddd0bc;stroke-width:1.5}
+.cw-mon .m-spot{fill:#fff;opacity:.9}.cw-mon .m-blush{fill:var(--mc);opacity:.45}
+.cw-mon .lap,.cw-mon .lid,.cw-mon .sweat,.cw-mon .zz,.cw-mon .mouth-t,.cw-mon .arm{display:none}
+/* tip bubble */
+.cw-tip{position:absolute;left:50%;top:0;translate:-50% 0;max-width:84%;width:max-content;box-sizing:border-box;padding:min(1.5vmin,9px) min(3vmin,18px);
+  border-radius:min(2.6vmin,16px);background:#fffdf3;color:#3d2410;border:min(.7vmin,4px) solid #3d2410;box-shadow:0 min(1vmin,6px) 0 #3d2410;
+  font:800 min(3.5vmin,20px)/1.2 "Barlow Semi Condensed",sans-serif;text-align:center;transition:opacity .25s ease,translate .25s ease;z-index:2}
+.cw-tip::after{content:"";position:absolute;left:50%;bottom:calc(-1 * min(2.6vmin,16px));translate:-50% 0;border:min(1.4vmin,9px) solid transparent;border-top:min(1.6vmin,10px) solid #3d2410}
+.cw-tip b{color:#e5484d;margin-right:.45em;letter-spacing:.08em}
+.cw-tip.out{opacity:0;translate:-50% 8px}
+/* loading bar */
+.cw-load{width:min(86vw,540px);text-align:center;z-index:2}
+.cw-bar{position:relative;height:min(6vmin,38px);border-radius:999px;background:#2a1a0c;
+  box-shadow:inset 0 .6vmin 0 rgba(0,0,0,.4),0 0 0 min(.9vmin,6px) #3d2410,0 min(1.3vmin,8px) 0 min(.9vmin,6px) #3d2410}
+.cw-fill{position:absolute;left:0;top:0;bottom:0;width:4%;min-width:min(6vmin,38px);border-radius:999px;transition:width .3s ease-out;
+  background:repeating-linear-gradient(-45deg,rgba(255,255,255,.25) 0 10px,rgba(255,255,255,0) 10px 20px),linear-gradient(#ffe066,#ff9f2e);
+  background-size:28px 28px,auto;animation:cwstripe .7s linear infinite;box-shadow:inset 0 -.5vmin 0 rgba(150,60,0,.35),inset 0 .5vmin 0 rgba(255,255,255,.5)}
+.cw-bar.wait .cw-fill{width:26%;animation:cwstripe .7s linear infinite,cwwait 1.3s ease-in-out infinite alternate}
+@keyframes cwstripe{to{background-position:28px 0,0 0}}
+@keyframes cwwait{to{margin-left:74%}}
+.cw-pct{margin-top:min(3vmin,18px);font:800 min(3.8vmin,23px)/1 "Barlow Semi Condensed",sans-serif;letter-spacing:.16em;
+  text-shadow:0 .45vmin 0 #3d2410,.3vmin 0 0 #3d2410,-.3vmin 0 0 #3d2410,0 -.3vmin 0 #3d2410}
+.cw-pct small{font-size:.72em;letter-spacing:.06em;opacity:.9;margin-left:.5em}
+#notice{display:none;position:absolute;left:50%;top:50%;translate:-50% -50%;max-width:80vw;padding:3vmin 4vmin;border-radius:2vmin;background:#fff3c4;
+  color:#3d2410;border:.6vmin solid #3d2410;font:800 3.6vmin/1.3 "Barlow Semi Condensed",sans-serif;text-align:center;z-index:5}
+/* wide screens: logo on the left, island on the right */
+@media (orientation:landscape) and (min-aspect-ratio:4/3){
+  #load{grid-template-columns:1fr 1.15fr;grid-template-rows:1fr auto;padding-top:3vh}
+  .cw-title{grid-column:1;grid-row:1}.cw-stage{grid-column:2;grid-row:1;width:min(54vw,78vh,640px)}.cw-load{grid-column:1/3;grid-row:2}
+}
+@media (prefers-reduced-motion:reduce){#load *,#load *::before,#load *::after{animation:none!important}}
 </style>
 <style>body{background:#281a0d}</style>
 </head>
@@ -64,51 +90,139 @@ body{background:#281a0d;overflow:hidden;touch-action:none;color:#fff;font-family
 <canvas id="canvas">Your browser does not support the canvas tag.</canvas>
 <noscript>Your browser does not support JavaScript.</noscript>
 <div id="load" aria-busy="true">
-  <div class="sun"></div><div class="cloud c1"></div><div class="cloud c2"></div><div class="cloud c3"></div>
-  <svg class="hills" viewBox="0 0 1600 900" preserveAspectRatio="none" aria-hidden="true">
-    <path d="M0 640 C200 560 360 600 520 570 S860 520 1040 575 S1400 540 1600 590 V900 H0Z" fill="#9fd3a8"/>
-    <path d="M0 720 C180 660 330 700 520 670 S900 640 1080 690 S1420 650 1600 690 V900 H0Z" fill="#6fbf73"/>
-  </svg>
-  <div class="ground"></div>
-  <div class="scene" aria-hidden="true">
-    <svg class="cannon" viewBox="0 0 220 150">
-      <g transform="translate(110 70) rotate(-32)"><rect x="-30" y="-19" width="100" height="38" fill="#3b4148" stroke="#1d2b25" stroke-width="5"/><rect x="52" y="-23" width="22" height="46" fill="#2b3036" stroke="#1d2b25" stroke-width="5"/></g>
-      <path d="M54 130 H140 L116 92 H74Z" fill="#a8692f" stroke="#4a2f17" stroke-width="5" stroke-linejoin="round"/>
-      <circle cx="80" cy="126" r="20" fill="#7a4a1f" stroke="#4a2f17" stroke-width="5"/><circle cx="122" cy="126" r="20" fill="#7a4a1f" stroke="#4a2f17" stroke-width="5"/>
-      <rect x="10" y="140" width="200" height="10" fill="#a8692f"/>
-    </svg>
-    <svg class="house" viewBox="0 0 260 230">
-      <path d="M50 96 L130 18 L210 96Z" fill="#c8894a" stroke="#4a2f17" stroke-width="5" stroke-linejoin="round"/>
-      <rect x="40" y="96" width="180" height="22" fill="#c8894a" stroke="#4a2f17" stroke-width="5"/>
-      <rect x="40" y="118" width="56" height="56" fill="#c8894a" stroke="#4a2f17" stroke-width="5"/><rect x="164" y="118" width="56" height="56" fill="#c8894a" stroke="#4a2f17" stroke-width="5"/>
-      <rect x="40" y="174" width="56" height="56" fill="#c8894a" stroke="#4a2f17" stroke-width="5"/><rect x="164" y="174" width="56" height="56" fill="#c8894a" stroke="#4a2f17" stroke-width="5"/>
-      <rect x="96" y="118" width="68" height="56" fill="#aadcff" stroke="#4d7fae" stroke-width="5"/><path d="M106 166 L150 126" stroke="#fff" stroke-width="5"/>
-      <rect x="96" y="174" width="68" height="56" fill="#9aa3ad" stroke="#3b4148" stroke-width="5"/>
-      <circle cx="130" cy="150" r="17" fill="#f2994a" stroke="#1d2b25" stroke-width="4"/><circle cx="124" cy="146" r="4.5" fill="#fff"/><circle cx="136" cy="146" r="4.5" fill="#fff"/>
-    </svg>
-    <div class="puff"></div><div class="shotx"><div class="shoty"></div></div><div class="bang"></div>
+  <div class="cw-sun"></div><div class="cw-cloud c1"></div><div class="cw-cloud c3"></div>
+  <svg class="cw-far f1" id="far1" aria-hidden="true"></svg><svg class="cw-far f2" id="far2" aria-hidden="true"></svg>
+  <h1 class="cw-title" aria-label="Cave World">
+    <div class="cw-word" aria-hidden="true"><span data-t="C" style="--r:-7deg;--y:.04em">C</span><span data-t="A" style="--r:3deg;--y:-.05em">A</span><span data-t="V" style="--r:-3deg;--y:.02em">V</span><span data-t="E" style="--r:6deg;--y:-.03em">E</span></div>
+    <div class="cw-word w" aria-hidden="true"><span data-t="W" style="--r:-4deg">W</span><span data-t="O" style="--r:3deg;--y:-.04em">O</span><span data-t="R" style="--r:-2deg">R</span><span data-t="L" style="--r:4deg;--y:-.03em">L</span><span data-t="D" style="--r:-3deg">D</span></div>
+    <div class="cw-sub">BUILD · BLAST · HANG OUT</div>
+  </h1>
+  <div class="cw-stage">
+    <svg id="island" aria-hidden="true"></svg>
+    <div class="cw-tip" id="tip"><b>TIP</b>Tap to place a block. Hold to break it.</div>
   </div>
-  <div class="logo"><b>CAVE</b><small>3D WORLD · FIRST LOOK</small></div>
-  <div class="tip" id="tip">Drag to look around. Pinch to zoom.</div>
-  <div class="pct" id="pct">LOADING THE CANNON…</div>
-  <div class="fuse"><div class="track wait" id="track"><div class="fill" id="fill"></div><div class="spark" id="spark"></div></div><div class="bomb"></div></div>
+  <div class="cw-cloud c2"></div><div class="cw-cloud c4"></div>
+  <div class="cw-load">
+    <div class="cw-bar wait" id="bar"><div class="cw-fill" id="fill"></div></div>
+    <div class="cw-pct" id="pct">WARMING UP…</div>
+  </div>
   <div id="notice" role="alert"></div>
 </div>
+<script>
+// The cover's block island, drawn as isometric cubes: grass on top, earth and rock hanging underneath, two houses, an office
+// tower and trees, with the cave's monsters (from the app's monsters.js) hopping about on it.
+(function () {
+  const NS = "http://www.w3.org/2000/svg", S = 24, CX = S * 0.866, CY = S * 0.5;
+  const shade = (hex, k) => { const n = parseInt(hex.slice(1), 16), c = [n >> 16, (n >> 8) & 255, n & 255].map((v) => Math.round(v * k));
+    return "rgb(" + c.join(",") + ")"; };
+  const P = (x, y, z) => [(x - z) * CX, (x + z) * CY - y * S];
+  const pts = (a) => a.map((p) => p[0].toFixed(1) + "," + p[1].toFixed(1)).join(" ");
+  const jit = (x, z) => ((x * 73856093) ^ (z * 19349663)) >>> 0;
+  function build(svg, opts) {
+    const items = [], filled = new Set(), key = (x, y, z) => x + "," + y + "," + z;
+    const put = (x, y, z, top, side, extra) => { items.push({ x, y, z, top, side, extra }); filled.add(key(x, y, z)); };
+    const R = opts.r;
+    for (let x = -7; x <= 7; x++) for (let z = -7; z <= 7; z++) {
+      const d = Math.hypot(x, z);
+      if (d > R + (jit(x, z) % 3) * 0.25) continue;
+      put(x, 0, z, opts.path && opts.path.has(x + "," + z) ? "#d9b47c" : (jit(x, z) % 5 ? "#7cc96b" : "#6dbd5d"), "#8a5a32", "grass");
+      for (let y = -1; y >= -5; y--) if (d < R - (-y) * 1.05 + (jit(x * 3, z) % 3) * 0.3) put(x, y, z, "#7a4f2a", y < -2 ? "#6b5240" : "#8a5a32");
+    }
+    (opts.extra || []).forEach((f) => f(put, filled));
+    (opts.mons || []).forEach((m) => items.push({ x: m.x, y: 1, z: m.z, mon: m, order: 0.6 }));
+    items.sort((a, b) => (a.x + a.z + (a.order || 0)) - (b.x + b.z + (b.order || 0)) || a.y - b.y);
+    let minx = 1e9, maxx = -1e9, miny = 1e9, maxy = -1e9, out = "";
+    for (const it of items) {
+      const { x, y, z } = it;
+      const A = P(x, y + 1, z), B = P(x + 1, y + 1, z), C = P(x + 1, y + 1, z + 1), D = P(x, y + 1, z + 1);
+      const down = (p, k = 1) => [p[0], p[1] + S * k];
+      minx = Math.min(minx, D[0]); maxx = Math.max(maxx, B[0]); miny = Math.min(miny, A[1] - (it.mon ? S * 1.8 : 0)); maxy = Math.max(maxy, C[1] + S);
+      if (it.mon) {
+        const m = it.mon, w = S * 1.75, X = C[0], Y = (A[1] + C[1]) / 2;
+        out += '<g class="cw-mon" style="--mc:' + m.col + '"><g class="cw-hop" style="animation-delay:' + m.delay + 's">' +
+          m.svg.replace("<svg ", '<svg x="' + (X - w / 2).toFixed(1) + '" y="' + (Y - w * 0.93).toFixed(1) + '" width="' + w + '" height="' + w + '" ') + "</g></g>";
+        continue;
+      }
+      const stroke = ' stroke="rgba(45,25,10,.28)" stroke-width=".8" stroke-linejoin="round"';
+      const showL = !filled.has(key(x, y, z + 1)), showR = !filled.has(key(x + 1, y, z)), showT = !filled.has(key(x, y + 1, z));
+      if (showL) out += '<polygon points="' + pts([D, C, down(C), down(D)]) + '" fill="' + shade(it.side, 0.86) + '"' + stroke + "/>";
+      if (showR) out += '<polygon points="' + pts([C, B, down(B), down(C)]) + '" fill="' + shade(it.side, 0.68) + '"' + stroke + "/>";
+      if (it.extra === "grass") { // a green lip over the earth
+        if (showL) out += '<polygon points="' + pts([D, C, down(C, 0.26), down(D, 0.3)]) + '" fill="#5aa84f"/>';
+        if (showR) out += '<polygon points="' + pts([C, B, down(B, 0.3), down(C, 0.26)]) + '" fill="#4a9441"/>';
+      }
+      if (it.extra === "win" || it.extra === "door") { // a window (or door) inset on each visible wall face
+        const inset = (a, b, t0, t1, u0, u1) => { const L = (p, q, t) => [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t];
+          const p0 = L(a, b, u0), p1 = L(a, b, u1); return [[p0[0], p0[1] + S * t0], [p1[0], p1[1] + S * t0], [p1[0], p1[1] + S * t1], [p0[0], p0[1] + S * t1]]; };
+        const col = it.extra === "door" ? "#6b4a2b" : "#bfe9ff", t0 = it.extra === "door" ? 0.25 : 0.25, t1 = it.extra === "door" ? 1 : 0.7;
+        if (showL) out += '<polygon points="' + pts(inset(D, C, t0, t1, 0.28, 0.72)) + '" fill="' + col + '" stroke="#3d2410" stroke-width="1.2"/>';
+        if (showR && it.extra === "win") out += '<polygon points="' + pts(inset(C, B, t0, t1, 0.28, 0.72)) + '" fill="#9fd3ef" stroke="#3d2410" stroke-width="1.2"/>';
+      }
+      if (showT) out += '<polygon points="' + pts([A, B, C, D]) + '" fill="' + it.top + '"' + stroke + "/>";
+    }
+    const pad = 6;
+    svg.setAttribute("viewBox", (minx - pad) + " " + (miny - pad) + " " + (maxx - minx + pad * 2) + " " + (maxy - miny + pad * 2));
+    svg.innerHTML = out;
+  }
+  const house = (x0, z0, wall, roof) => (put) => {
+    for (const [x, z] of [[0, 0], [1, 0], [0, 1], [1, 1]]) {
+      put(x0 + x, 1, z0 + z, wall, wall, x === 0 && z === 1 ? "door" : "");
+      put(x0 + x, 2, z0 + z, wall, wall, "win");
+      put(x0 + x, 3, z0 + z, roof, roof);
+    }
+    put(x0 + 1, 4, z0, "#5b5f66", "#5b5f66"); // chimney
+  };
+  const tree = (x0, y0, z0) => (put) => {
+    put(x0, y0, z0, "#7a4a1f", "#7a4a1f"); put(x0, y0 + 1, z0, "#7a4a1f", "#7a4a1f");
+    for (let x = -1; x <= 1; x++) for (let z = -1; z <= 1; z++) put(x0 + x, y0 + 2, z0 + z, "#5cb85c", "#4fae5a");
+    for (const [x, z] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]]) put(x0 + x, y0 + 3, z0 + z, "#6cc46a", "#4fae5a");
+  };
+  const tower = (x0, z0) => (put) => {
+    for (let y = 1; y <= 5; y++) for (const [x, z] of [[0, 0], [1, 0], [0, 1], [1, 1]]) put(x0 + x, y, z0 + z, "#cfe9f7", y % 2 ? "#8ecae6" : "#6fb3d6", "win");
+    put(x0, 6, z0, "#5b5f66", "#5b5f66");
+  };
+  const hill = (put, filled) => { for (let x = -4; x <= -2; x++) for (let z = -4; z <= -2; z++) if (filled.has(x + ",0," + z)) put(x, 1, z, "#7cc96b", "#8a5a32", "grass"); };
+  const scene = { r: 5.3, path: new Set(["1,0", "1,-1", "0,0", "0,1", "-1,1", "2,1", "-1,2", "-1,3"]),
+    extra: [hill, tree(-3, 2, -3), house(1, -3, "#d99a5b", "#e5484d"), house(-4, 1, "#f4f1ea", "#4f5bd5"), tower(3, -1), tree(0, 1, -5)] };
+  build(document.getElementById("island"), scene);
+  build(document.getElementById("far1"), { r: 2.2, extra: [tree(0, 1, 0)] });
+  build(document.getElementById("far2"), { r: 1.7, extra: [house(-1, -1, "#f4f1ea", "#e5484d")] });
+  // the monsters arrive once the app's monsters.js has loaded (it's cached with the app, so usually at once)
+  const s = document.createElement("script");
+  s.src = "/monsters.js";
+  s.onload = function () {
+    const M = window.MONSTERS;
+    if (!M || !M.length) return;
+    const pick = (i) => M[i % M.length].svg;
+    scene.mons = [{ x: 0, z: 1, col: "#ff6b3d", svg: pick(0), delay: 0 }, { x: 2, z: 1, col: "#7a5cff", svg: pick(4), delay: -0.35 },
+      { x: -2, z: 3, col: "#0fa37f", svg: pick(5), delay: -0.7 }, { x: 2, z: 3, col: "#e0458b", svg: pick(9), delay: -0.2 },
+      { x: -2, z: 0, col: "#2a8fd6", svg: pick(6), delay: -0.9 }];
+    build(document.getElementById("island"), scene);
+  };
+  document.head.appendChild(s);
+}());
+</script>
 <script src="index.js"></script>
 <script>
-const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":129416,"index.wasm":32012415},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
+const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":167352,"index.wasm":32012415},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
 const engine = new Engine(GODOT_CONFIG);
 (function () {
-  const load = document.getElementById("load"), track = document.getElementById("track"), fill = document.getElementById("fill"),
-    spark = document.getElementById("spark"), pct = document.getElementById("pct"), tip = document.getElementById("tip"), notice = document.getElementById("notice");
-  const TIPS = ["Drag to look around. Pinch to zoom.", "Tap your plot to build a block.", "Your friends live next door.",
-    "FIRE lobs a cannonball at a neighbour.", "The sky follows Singapore time.", "Nothing is saved yet: build away."];
+  const load = document.getElementById("load"), bar = document.getElementById("bar"), fill = document.getElementById("fill"),
+    pct = document.getElementById("pct"), tip = document.getElementById("tip"), notice = document.getElementById("notice");
+  const TIPS = ["Tap to place a block. Hold to break it.", "Everything you build saves for your whole cave.",
+    "FIRE, then drag to aim. Hold to charge, let go to shoot.", "Mind the wind. It changes every shot.",
+    "Blasted houses grow back in 2 hours.", "10 house hits a day. The city and the trees are free.",
+    "A green ONLINE tag means that friend is here right now.", "Knock someone over and they get back up. Probably.",
+    "The sky follows Singapore time."];
   let t = 0;
-  const tipTimer = setInterval(() => { tip.classList.add("out"); setTimeout(() => { t = (t + 1) % TIPS.length; tip.textContent = TIPS[t]; tip.classList.remove("out"); }, 300); }, 2600);
+  const tipTimer = setInterval(() => {
+    tip.classList.add("out");
+    setTimeout(() => { t = (t + 1) % TIPS.length; tip.innerHTML = "<b>TIP</b>" + TIPS[t]; tip.classList.remove("out"); }, 260);
+  }, 3000);
   function fail(err) {
     console.error(err);
     clearInterval(tipTimer);
-    notice.textContent = "Siege couldn't start here: " + (err && err.message ? err.message : String(err)) + ". Go back and try again later.";
+    notice.textContent = "Cave World couldn't start here: " + (err && err.message ? err.message : String(err)) + ". Go back and try again later.";
     notice.style.display = "block";
   }
   const missing = Engine.getMissingFeatures({ threads: false });
@@ -117,19 +231,18 @@ const engine = new Engine(GODOT_CONFIG);
     onProgress: function (current, total) {
       if (current > 0 && total > 0) {
         const p = Math.min(1, current / total);
-        track.classList.remove("wait");
-        fill.style.width = "max(0px, calc(" + (p * 100) + "% - 1vh))";
-        spark.style.left = (p * 100) + "%";
-        pct.textContent = p < 1 ? "LOADING " + Math.round(p * 100) + "% · " + (current / 1048576).toFixed(1) + " MB" : "AIMING…";
+        bar.classList.remove("wait");
+        fill.style.width = (p * 100) + "%";
+        pct.innerHTML = p < 1 ? "LOADING " + Math.round(p * 100) + "%<small>" + (current / 1048576).toFixed(1) + " MB</small>" : "ALMOST THERE…";
       } else {
-        track.classList.add("wait");
+        bar.classList.add("wait");
       }
     },
   }).then(() => {
     clearInterval(tipTimer);
     load.classList.add("done");
     load.setAttribute("aria-busy", "false");
-    setTimeout(() => load.remove(), 500);
+    setTimeout(() => load.remove(), 550);
   }, fail);
 }());
 </script>

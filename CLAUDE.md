@@ -27,7 +27,8 @@ Netlify (site `splendid-gnome-120c81`). README.md has the full history, one para
   (`CAVE_HOME`), `public/village.js` (`VILLAGE`), `public/monsters.js`, `public/monster-props.js`, `public/monsters.css`.
 - `public/admin.html`: the admin page (opened with the admin key).
 - `siege-godot/`: the Godot 4.8 trial of Siege (v99), exported to `public/siege-godot/`; see the README's v99 paragraph.
-- `world-godot/`: the 3D Cave World first look (v1.1), exported to `public/world-godot/`; see the README's v1.1 paragraph.
+- `world-godot/`: the 3D Cave World (v1.1-v1.6), exported to `public/world-godot/`; see the README's v1.1-v1.6 paragraphs. Shots are replayed
+  on the server: `flyShell`, `plotOrigin` and `WORLD` in handler.mjs must match main.gd (the game's `--autotest` prints both landings).
 - `netlify/functions/api.mjs`: every `/api/*` route; it opens the stores and calls `makeApp` in `netlify/lib/handler.mjs`.
 - `netlify/functions/film-ring.mjs`, `rain-alert.mjs`: scheduled jobs (daily vlog ring; rain alerts and holiday tips).
 - `netlify/lib/stores.mjs`: where data lives (v54). Records sit next to the functions (store `clockout-near`);

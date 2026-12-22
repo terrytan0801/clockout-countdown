@@ -14,6 +14,8 @@ const RING := 44.0        # city ring road radius
 const GRAV := 18.0
 const VMIN := 12.0        # shell speed at no power
 const VMAX := 58.0        # and at full power
+const DT := 1.0 / 60.0   # shells move in fixed steps so the server can fly the same shot (WORLD in handler.mjs)
+const MAX_STEPS := 720
 const REFILL := 60.0      # seconds for a crater to fill back in (first look: short, so you can watch it)
 const COLORS := {"orange": "#ff6b3d", "red": "#e5484d", "pink": "#e0458b", "violet": "#7a5cff", "indigo": "#4f5bd5",
 	"blue": "#2a8fd6", "cyan": "#0e9fb5", "teal": "#0fa37f", "green": "#5f8a1e", "amber": "#c2701b", "gold": "#b8900a", "brown": "#8a5a3c"}
@@ -27,6 +29,9 @@ const DEMO := [{"id": "me", "name": "You", "color": "orange", "sh": 9, "sm": 0, 
 const SLOTS := [[95, 80], [68, 96], [122, 94], [285, 82], [148, 82], [312, 97], [232, 84], [257, 100], [202, 96], [42, 86]]
 const FARM_AT := Vector3(104, 0, 8)
 const LAKE_AT := Vector3(-116, 0, 14)
+const SHOTS_PER_DAY := 10
+const HOLD := 0.28        # a press longer than this is a hold (breaks blocks), shorter is a tap (places one)
+const BREAK := 0.36       # seconds of holding to break one block
 const STYLES := ["TOON", "PIXEL", "CLAY", "TOY"]
 const BUILD_MATS := [["wood", "WOOD"], ["stone", "STONE"], ["brick", "BRICK"], ["glass", "GLASS"], ["white", "WHITE"],
 	["dark", "DARK"], ["roof", "RED"], ["leaf", "LEAF"], ["gold", "GOLD"]]
@@ -57,6 +62,7 @@ var hour_override := -1.0
 
 # HUD
 var time_label: Label
+var online_label: Label
 var hint_label: Label
 var build_bar: HBoxContainer
 var aim_bar: HBoxContainer
@@ -86,6 +92,15 @@ var pinch_d := 0.0
 var press_at := Vector2.ZERO
 var press_t := 0
 var dragging := false
+var holding := false      # finger or mouse down and still: a long press breaks the block under it, then the next
+var hold_t := 0.0
+var hold_brk := 0.0
+var hold_hit := {}
+var hold_broke := false
+var crack: MeshInstance3D
+var crack_mat: StandardMaterial3D
+var hold_ring: HoldRing
+var shot_pending := false
 var overview := false
 
 # cannon, shells, craters, cars, train
@@ -102,6 +117,12 @@ var last_power := 0.6
 var guide: MultiMeshInstance3D
 var ball: Node3D = null
 var ball_v := Vector3.ZERO
+var ball_step := 0
+var ball_acc := 0.0
+var shot := {}            # the aim of the shell in the air: {yaw, elev, power}
+var server_wind := Vector3.ZERO
+var shots_left := -1
+var online: Array = []
 var craters: Array = []
 var debris_n := 0
 var cars: Array = []      # {node, kind: "ring"|"street", s, speed, lane, axis}
@@ -115,8 +136,11 @@ var fetching := false
 var saving := false
 var save_timer: Timer
 var nature := {}          # the countryside trees: a grid over the whole island, so shells knock them down
+var npcs: Array = []      # townsfolk: {pos, route, loop, i, dir, speed, size, face, t, state, vel, spin, rot, timer, panic, home_face}
+var npc_mm := {}          # part -> MultiMesh (all townsfolk are six MultiMeshes, so a dozen draw calls in all)
 var autotest := false
 var removed_total := 0
+var last_hurt := ""       # whose never-saved house the last shell hit locally ("" if none)
 
 
 func _ready() -> void:
@@ -201,9 +225,24 @@ func _fetch_world() -> void:
 	fetching = true
 	_api(HTTPClient.METHOD_GET, "world" + ("?rv=" + world_rv if world_rv != "" else ""), null, func(code: int, d: Variant) -> void:
 		fetching = false
-		if code != 200 or not (d is Dictionary) or d.get("same", false):
+		if code != 200 or not (d is Dictionary):
 			return
+		_read_extra(d)
+		if d.get("same", false):
+			return
+		var first := world_rv == ""
 		world_rv = str(d.get("rv", ""))
+		if first and mine >= 0 and not d.get("plots", []).any(func(w) -> bool: return str(w.pid) == my_id):
+			_queue_save() # my starter house goes to the server, so cave-mates' shells can hit it too
+		var have := {}
+		for w in d.get("plots", []):
+			have[str(w.pid)] = true
+		for i in plots.size(): # houses the server doesn't have yet (never opened Cave World): back to the starter house
+			var q: Dictionary = plots[i]
+			q.saved = have.has(str(q.m.id))
+			if not q.saved and i != mine and q.vox != q.start:
+				q.vox = q.start.duplicate()
+				_rebuild(q)
 		for w in d.get("plots", []):
 			for i in plots.size():
 				var p: Dictionary = plots[i]
@@ -215,6 +254,54 @@ func _fetch_world() -> void:
 				if i == mine:
 					p.vox.erase(p.cannon)
 				_rebuild(p))
+
+
+## The server flies the same shell (up to the step ours burst on, e.g. on a tree) and saves what it broke.
+func _send_shot(step: int) -> void:
+	if api_tok == "" or shot.is_empty():
+		return
+	var s := shot.duplicate()
+	s.step = step
+	shot = {}
+	shot_pending = true
+	var aimed_at := last_hurt
+	_api(HTTPClient.METHOD_POST, "world/shoot", s, func(code: int, d: Variant) -> void:
+		shot_pending = false
+		if code != 200 or not (d is Dictionary):
+			return
+		_read_extra(d)
+		if d.get("hits", []).is_empty() and aimed_at != "" and not d.get("limited", false):
+			_hint("%s hasn't opened Cave World yet, so their house pops back." % aimed_at)
+		if d.get("limited", false):
+			_hint("That's %d house hits today. The city and trees still break." % SHOTS_PER_DAY)
+		elif d.get("hits", []).size() > 0:
+			var h: Dictionary = d.hits[0]
+			_hint("BOOM! %d blocks off %s's house. Saved." % [int(h.blocks), str(h.name)])
+		world_rv = "" # fetch everyone's plots as the server now has them
+		_fetch_world())
+
+
+func _read_extra(d: Dictionary) -> void:
+	if d.get("wind") is Dictionary:
+		server_wind = Vector3(float(d.wind.get("x", 0)), 0, float(d.wind.get("z", 0)))
+		if aiming and not charging and not ball and wind != server_wind:
+			wind = server_wind
+			_update_wind_label()
+	if d.has("shotsLeft"):
+		shots_left = int(d.shotsLeft)
+	if d.get("online") is Array and d.online != online:
+		online = d.online
+		_show_online()
+
+
+func _show_online() -> void:
+	var n := 0
+	for p in plots:
+		var on: bool = str(p.m.id) in online
+		p.dot.visible = on
+		if on:
+			n += 1
+	online_label.text = "%d ONLINE" % n if n > 0 else ""
 
 
 func _queue_save() -> void:
@@ -241,10 +328,8 @@ func _build_world(members: Array, me_id: String, b: Dictionary) -> void:
 	_make_city()
 	_make_farm()
 	_make_harbor()
-	var order: Array = members.duplicate()
-	order.sort_custom(func(x, y) -> bool: return str(x.id) == me_id and str(y.id) != me_id) # you get the first slot
-	for i in mini(order.size(), SLOTS.size()):
-		var m: Dictionary = order[i]
+	for i in mini(members.size(), SLOTS.size()): # join order, the same for everyone (the server flies shells on this layout)
+		var m: Dictionary = members[i]
 		var a := deg_to_rad(float(SLOTS[i][0]))
 		var c := Vector3(cos(a), 0, sin(a)) * float(SLOTS[i][1])
 		var p := {"m": m, "origin": Vector3(roundf(c.x - PLOT / 2.0), 0, roundf(c.z - PLOT / 2.0)), "size": PLOT, "vox": {}, "mm": {}}
@@ -253,10 +338,13 @@ func _build_world(members: Array, me_id: String, b: Dictionary) -> void:
 			mine = i
 		_make_plot_ground(p)
 		_house(p, hash(str(m.name)))
+		p.start = p.vox.duplicate()
+		p.saved = api_tok == "" # demo world: every house is "real"
 		_rebuild(p)
 		_make_monster(p)
 		_path_to_city(p)
 	_make_trees()
+	_make_npcs()
 	if mine >= 0:
 		_make_cannon()
 	_intro()
@@ -301,10 +389,11 @@ func _make_mats() -> void:
 		"mrt": _mat("#009645", "plain", 0.5), "white": _mat("#f4f1ea"), "dark": _mat("#2f3238"),
 		"water": _mat("#3fa7d6", "plain", 0.1, 0.85), "trunk": _mat("#7a4a1f", "wood"), "cinema": _mat("#5b3a8c"),
 		"travel": _mat("#0e9fb5"), "gold": _mat("#ffd34d", "plain", 0.4), "crater": _mat("#4a3018", "dirt"),
-		"pine": _mat("#2f8a3e", "leaf"), "pink": _mat("#ff7eb6"), "yellow": _mat("#ffcf4a", "brick"), "park": _mat("#5fbf5a", "grass"), "mark": _mat("#ffffff")}
+		"pine": _mat("#2f8a3e", "leaf"), "mouth": _mat("#2a2420"), "stem": _mat("#f4ece0"), "pink": _mat("#ff7eb6"), "yellow": _mat("#ffcf4a", "brick"), "park": _mat("#5fbf5a", "grass"), "mark": _mat("#ffffff")}
 	var tones := ["#f4a261", "#8ecae6", "#e76f51", "#a98fe0", "#7fc46f", "#5fa8d3"]
 	for i in tones.size():
 		mats["o%d" % i] = _mat(tones[i], "brick")
+	(mats.mouth as StandardMaterial3D).cull_mode = BaseMaterial3D.CULL_DISABLED
 	var glow := _mat("#fff1b8") # lamps: they light up at dusk
 	glow.emission_enabled = true
 	glow.emission = Color("#ffcf6a")
@@ -906,6 +995,11 @@ func _make_plot_ground(p: Dictionary) -> void:
 	l.position = c + Vector3(0, 14, 0)
 	add_child(l)
 	p.label = l
+	var dot := _label3d("● ONLINE", 56, Color("#6dff8a"))
+	dot.position = c + Vector3(0, 12.6, 0)
+	dot.visible = false
+	add_child(dot)
+	p.dot = dot
 
 
 func _path_to_city(p: Dictionary) -> void:
@@ -1057,37 +1151,344 @@ func _cell_of(p: Dictionary, w: Vector3) -> Vector3i:
 func _make_monster(p: Dictionary) -> void:
 	var col := Color(COLORS.get(str(p.m.get("color", "orange")), "#ff6b3d"))
 	var root := Node3D.new()
-	var body := MeshInstance3D.new()
-	var s := SphereMesh.new()
-	s.radius = 0.55
-	s.height = 1.0
-	body.mesh = s
-	body.material_override = _mat(col.to_html(false), "plain", 0.6)
-	body.position.y = 0.5
-	root.add_child(body)
-	for side in [-1, 1]:
-		var eye := MeshInstance3D.new()
-		var es := SphereMesh.new()
-		es.radius = 0.16
-		es.height = 0.32
-		eye.mesh = es
-		eye.material_override = mats.white
-		eye.position = Vector3(side * 0.2, 0.62, 0.45)
-		root.add_child(eye)
-		var pupil := MeshInstance3D.new()
-		var ps := SphereMesh.new()
-		ps.radius = 0.08
-		ps.height = 0.16
-		pupil.mesh = ps
-		pupil.material_override = mats.dark
-		pupil.position = Vector3(side * 0.2, 0.62, 0.59)
-		root.add_child(pupil)
+	p.eyes = _monster_parts(root, int(p.m.get("monster", absi(hash(str(p.m.id))))) % 10, col)
 	root.scale = Vector3.ONE * 1.7
 	add_child(root)
 	p.mon = root
 	p.desk = _box(Vector3(1.4, 0.7, 0.7), Vector3.ZERO, "wood")
 	_box(Vector3(0.7, 0.05, 0.45), Vector3(0, 0.38, 0), "dark", p.desk)
 	_place_monster(p)
+
+
+## Each person's own monster from the app (public/monsters.js, same order: Jelly, Cyclo, Noodle, Spike, Bun, Tako, Mush,
+## Chomp, Fluff, Dino), built from round parts. Sizes come from the SVG (MK metres a unit, SVG y 92 is the feet), facing +z.
+## Returns the eye nodes (one per eye height) so they can blink.
+func _monster_parts(root: Node3D, kind: int, col: Color) -> Array:
+	var body := _mat(col.to_html(false), "plain", 0.6)
+	var light := _mat(col.lerp(Color.WHITE, 0.45).to_html(false), "plain", 0.6) # cheeks, belly, inner ears
+	var parts := Node3D.new()
+	var eyes := {}
+	var W: Material = mats.white
+	var D: Material = mats.mouth
+	match kind:
+		0: # Jelly: a dome on a skirt with a wobbly hem
+			var c := Vector3(0, 0.551, 0)
+			var h := Vector3(0.435, 0.435, 0.36)
+			var sk := Vector3(0, 0.3, 0)
+			var skh := Vector3(0.435, 99.0, 0.36)
+			_mp(parts, "sph", body, _xf(c, h * 2))
+			_mp(parts, "cyl", body, _xf(sk, Vector3(0.87, 0.5, 0.72)))
+			for i in 7:
+				var a := TAU * i / 7.0
+				_mp(parts, "sph_lo", body, _xf(Vector3(cos(a) * 0.36, 0.07, sin(a) * 0.3), Vector3(0.26, 0.16, 0.26)))
+			for sd in [-1.0, 1.0]:
+				_eye(eyes, _surf(c, h, sd * 0.145, 0.609), 0.116, 0.058)
+				_on(parts, "sph_lo", light, _surf(sk, skh, sd * 0.2755, 0.435), Vector3(0.116, 0.08, 0.03))
+			_on(parts, _arc(0.163, 0.022, 106), D, _surf(sk, skh, 0, 0.326), Vector3.ONE)
+		1: # Cyclo: one big eye, two horns, fangs, little legs
+			var c := Vector3(0, 0.537, 0)
+			var h := Vector3(0.377, 0.3915, 0.31)
+			_mp(parts, "box3.5", body, _xf(c, h * 2))
+			for sd in [-1.0, 1.0]:
+				_mp(parts, "box3", body, _xf(Vector3(sd * 0.16, 0.12, 0), Vector3(0.145, 0.25, 0.16)))
+				_mp(parts, "cone", body, _xf(Vector3(sd * 0.2465, 1.0, 0), Vector3(0.17, 0.3, 0.15), Vector3(0, 0, -sd * 32)))
+				_on(parts, "cone_dn", W, _surf(c, h, sd * 0.058, 0.27, 3.5), Vector3(0.06, 0.07, 0.04), 0.01)
+			_eye(eyes, _surf(c, h, 0, 0.609, 3.5), 0.174, 0.08)
+			_on(parts, _arc(0.276, 0.022, 71), D, _surf(c, h, 0, 0.297, 3.5), Vector3.ONE)
+		2: # Noodle: a tall capsule, black oval eyes with a glint, an "o" mouth
+			var c := Vector3(0, 0.5945, 0)
+			var h := Vector3(0.29, 99.0, 0.25)
+			_mp(parts, "caps", body, _xf(c, Vector3(0.58, 0.565, 0.5)))
+			for sd in [-1.0, 1.0]:
+				_eye(eyes, _surf(c, h, sd * 0.116, 0.783), 0.0, 0.058, 1.5, true)
+				_on(parts, "sph_lo", light, _surf(c, h, sd * 0.203, 0.6235), Vector3(0.1, 0.07, 0.03))
+			_on(parts, "sph_lo", D, _surf(c, h, 0, 0.551), Vector3(0.116, 0.145, 0.05))
+		3: # Spike: a ball with spikes round its edge (and down its back), three eyes
+			var c := Vector3(0, 0.58, 0)
+			var h := Vector3(0.377, 0.377, 0.34)
+			_mp(parts, "sph", body, _xf(c, h * 2))
+			for i in 10:
+				var a := PI * i / 5.0 - PI / 2
+				_spike(parts, body, c, Vector3(cos(a), -sin(a), 0), 0.377, 0.2, 0.2)
+			for i in 6:
+				var a := TAU * i / 6.0 + 0.3
+				_spike(parts, body, c, Vector3(cos(a) * 0.6, sin(a) * 0.6, -0.8).normalized(), 0.34, 0.18, 0.18)
+			for sd in [-1.0, 1.0]:
+				_eye(eyes, _surf(c, h, sd * 0.145, 0.609), 0.087, 0.0435)
+			_eye(eyes, _surf(c, h, 0, 0.7685), 0.0725, 0.036)
+			_on(parts, _arc(0.176, 0.022, 82), D, _surf(c, h, 0, 0.39), Vector3.ONE)
+		4: # Bun: a round bunny with long ears, a nose and a "w" mouth
+			var c := Vector3(0, 0.4205, 0)
+			var h := Vector3(0.3915, 0.3625, 0.33)
+			_mp(parts, "sph", body, _xf(c, h * 2))
+			for sd in [-1.0, 1.0]:
+				var ear := Transform3D(Basis(Vector3.BACK, deg_to_rad(-sd * 10.0)), Vector3(sd * 0.174, 0.986, 0))
+				_mp(parts, "sph", body, ear * _xf(Vector3.ZERO, Vector3(0.2175, 0.493, 0.14)))
+				_mp(parts, "sph_lo", light, ear * _xf(Vector3(0, -0.015, 0.055), Vector3(0.0986, 0.319, 0.04)))
+				_eye(eyes, _surf(c, h, sd * 0.1305, 0.5365), 0.087, 0.0435)
+				_on(parts, "sph_lo", light, _surf(c, h, sd * 0.2465, 0.4205), Vector3(0.1, 0.07, 0.03))
+				_on(parts, _arc(0.0354, 0.0174, 134), D, _surf(c, h, sd * 0.0326, 0.3625), Vector3.ONE)
+			_on(parts, "cone_dn", D, _surf(c, h, 0, 0.428), Vector3(0.07, 0.04, 0.035), 0.01)
+		5: # Tako: a round head on six legs
+			var c := Vector3(0, 0.689, 0)
+			var h := Vector3(0.4205, 0.326, 0.35)
+			_mp(parts, "sph", body, _xf(c, h * 2))
+			for i in 6:
+				var d := Vector3(cos(TAU * i / 6.0 + PI / 6), 0, sin(TAU * i / 6.0 + PI / 6))
+				_mp(parts, "caps", body, Transform3D(_up_to((Vector3(0, 0.42, 0) - d * 0.1).normalized()) * Basis.from_scale(Vector3(0.11, 0.22, 0.11)),
+					d * Vector3(0.22, 0, 0.18) + d * 0.05 + Vector3(0, 0.25, 0)))
+			for sd in [-1.0, 1.0]:
+				_eye(eyes, _surf(c, h, sd * 0.145, 0.6815), 0.1015, 0.05)
+				_on(parts, "sph_lo", light, _surf(c, h, sd * 0.29, 0.5655), Vector3(0.1, 0.07, 0.03))
+			_on(parts, "sph_lo", D, _surf(c, h, 0, 0.5075), Vector3(0.087, 0.104, 0.04))
+		6: # Mush: a cream stem with the face, a spotted cap
+			var c := Vector3(0, 0.406, 0)
+			var h := Vector3(0.232, 0.377, 0.21)
+			var cc := Vector3(0, 0.6525, 0)
+			var ch := Vector3(0.522, 0.537, 0.45)
+			_mp(parts, "box2.6", mats.stem, _xf(c, h * 2))
+			_mp(parts, "hemi", body, _xf(cc, Vector3(1.044, 1.074, 0.9)))
+			for sp in [[31, 31, 5.0], [52, 20, 6.0], [70, 33, 4.5], [45, 38, 3.4]]:
+				var p2 := _sv(sp[0], sp[1])
+				var at := _surf(cc, ch, p2.x, p2.y)
+				var sc := Vector3(sp[2] * 2 * MK, sp[2] * 2 * MK, sp[2] * MK * 0.6)
+				_on(parts, "sph_lo", W, at, sc)
+				_on(parts, "sph_lo", W, [Vector3(-at[0].x, at[0].y, -at[0].z), Vector3(-at[1].x, at[1].y, -at[1].z)], sc) # and round the back
+			for sd in [-1.0, 1.0]:
+				_eye(eyes, _surf(c, h, sd * 0.087, 0.551, 2.6), 0.0, 0.0464)
+				_on(parts, "sph_lo", light, _surf(c, h, sd * 0.152, 0.471, 2.6), Vector3(0.075, 0.055, 0.025))
+			_on(parts, _arc(0.0634, 0.0174, 106), D, _surf(c, h, 0, 0.446, 2.6), Vector3.ONE)
+		7: # Chomp: a box with a big toothy mouth
+			var c := Vector3(0, 0.5655, 0)
+			var h := Vector3(0.406, 0.4495, 0.35)
+			_mp(parts, "box4.5", body, _xf(c, h * 2))
+			for sd in [-1.0, 1.0]:
+				_mp(parts, "box3", body, _xf(Vector3(sd * 0.181, 0.1, 0), Vector3(0.16, 0.2, 0.17)))
+				_eye(eyes, _surf(c, h, sd * 0.174, 0.7975, 4.5), 0.109, 0.05)
+				_on(parts, "cone", W, _surf(c, h, sd * 0.123, 0.36, 4.5), Vector3(0.072, 0.08, 0.03), 0.03)
+			_on(parts, "box4", D, _surf(c, h, 0, 0.471, 4.5), Vector3(0.58, 0.3045, 0.05))
+			for x in [-0.196, -0.065, 0.065, 0.196]:
+				_on(parts, "cone_dn", W, _surf(c, h, x, 0.585, 4.5), Vector3(0.072, 0.087, 0.03), 0.03)
+		8: # Fluff: a cloud of puffs on little legs
+			for b in [[31, 57, 15, 0.0], [69, 57, 15, 0.0], [40, 45, 16, 0.0], [60, 45, 16, 0.0], [50, 38, 17, 0.0], [50, 61, 18, 0.0],
+					[38, 52, 15, -0.15], [62, 52, 15, -0.15], [50, 44, 15, -0.13]]:
+				var p2 := _sv(b[0], b[1])
+				_mp(parts, "sph", body, _xf(Vector3(p2.x, p2.y, b[3]), Vector3.ONE * b[2] * 2 * MK))
+			var fc := Vector3(0, 0.55, 0.06)
+			var fh := Vector3(0.24, 0.24, 0.24)
+			_mp(parts, "sph", body, _xf(fc, fh * 2))
+			for sd in [-1.0, 1.0]:
+				_mp(parts, "box3", body, _xf(Vector3(sd * 0.116, 0.11, 0), Vector3(0.116, 0.22, 0.13)))
+				_eye(eyes, _surf(fc, fh, sd * 0.1015, 0.5945), 0.08, 0.04)
+				_on(parts, "sph_lo", light, _surf(Vector3(sd * 0.2755, 0.5075, 0), Vector3.ONE * 0.2175, sd * 0.2175, 0.5075), Vector3(0.093, 0.065, 0.03))
+			_on(parts, _arc(0.079, 0.018, 94), D, _surf(fc, fh, 0, 0.446), Vector3.ONE)
+		_: # 9 Dino: a tall rounded body, a pale belly, spikes on top and down the back, a tail
+			var c := Vector3(0, 0.522, 0)
+			var h := Vector3(0.319, 0.464, 0.28)
+			_mp(parts, "box2.6", body, _xf(c, h * 2))
+			_on(parts, "sph", light, _surf(c, h, 0, 0.2755, 2.6), Vector3(0.377, 0.348, 0.06))
+			for sp in [[-0.145, 1.03, 0.22], [0.0, 1.06, 0.25], [0.145, 1.03, 0.22]]:
+				_mp(parts, "cone", body, _xf(Vector3(sp[0], sp[1], -0.02), Vector3(0.14, sp[2], 0.09)))
+			for sp in [[0.86, -0.2, 0.2], [0.66, -0.27, 0.18], [0.44, -0.29, 0.16]]:
+				_mp(parts, "cone", body, Transform3D(_up_to(Vector3(0, 0.5, -1).normalized()) * Basis.from_scale(Vector3(0.12, sp[2], 0.07)), Vector3(0, sp[0], sp[1])))
+			_mp(parts, "cone", body, Transform3D(_up_to(Vector3(0, 0.35, -1).normalized()) * Basis.from_scale(Vector3(0.2, 0.5, 0.2)), Vector3(0, 0.28, -0.42)))
+			for sd in [-1.0, 1.0]:
+				_mp(parts, "box3", body, _xf(Vector3(sd * 0.16, 0.1, 0), Vector3(0.174, 0.2, 0.18)))
+				_eye(eyes, _surf(c, h, sd * 0.116, 0.7105, 2.6), 0.094, 0.046)
+				_on(parts, "sph_lo", D, _surf(c, h, sd * 0.0435, 0.58, 2.6), Vector3(0.035, 0.035, 0.02))
+			_on(parts, _arc(0.21, 0.022, 87), D, _surf(c, h, 0, 0.4495, 2.6), Vector3.ONE)
+			_on(parts, "cone_dn", W, _surf(c, h, -0.065, 0.434, 2.6), Vector3(0.045, 0.05, 0.03), 0.01)
+	root.add_child(_bake(parts))
+	var blink: Array = []
+	for y in eyes:
+		var e := _bake(eyes[y])
+		e.position.y = y
+		root.add_child(e)
+		blink.append(e)
+	return blink
+
+
+const MK := 0.0145
+
+
+func _sv(x: float, y: float) -> Vector2: # a point of monsters.js's 100x100 box, in metres
+	return Vector2((x - 50.0) * MK, (92.0 - y) * MK)
+
+
+## Unit-sized round parts ("box3" etc. are rounded boxes, see _blob), scaled where they're used.
+func _umesh(key: String) -> Mesh:
+	if meshes.has(key):
+		return meshes[key]
+	var m: Mesh
+	if key.begins_with("box"):
+		m = _blob(float(key.substr(3)))
+	elif key in ["sph", "sph_lo", "hemi"]:
+		var sp := SphereMesh.new()
+		sp.radius = 0.5
+		sp.height = 0.5 if key == "hemi" else 1.0
+		sp.is_hemisphere = key == "hemi"
+		sp.radial_segments = 12 if key == "sph_lo" else 24
+		sp.rings = 6 if key == "sph_lo" else 12
+		m = sp
+	elif key == "caps":
+		var cp := CapsuleMesh.new()
+		cp.radius = 0.5
+		cp.height = 2.0
+		cp.radial_segments = 16
+		cp.rings = 4
+		m = cp
+	else: # cyl, cone (point up), cone_dn (point down)
+		var cy := CylinderMesh.new()
+		cy.top_radius = 0.0 if key == "cone" else 0.5
+		cy.bottom_radius = 0.0 if key == "cone_dn" else 0.5
+		cy.height = 1.0
+		cy.radial_segments = 16
+		cy.rings = 1
+		m = cy
+	meshes[key] = m
+	return m
+
+
+## A unit box with rounded edges: a sphere pushed out toward a cube (k 2 = sphere, bigger = squarer).
+func _blob(k: float) -> ArrayMesh:
+	var sp := SphereMesh.new()
+	sp.radius = 0.5
+	sp.height = 1.0
+	sp.radial_segments = 24
+	sp.rings = 12
+	var arr := sp.get_mesh_arrays()
+	var vs: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+	var ns: PackedVector3Array = arr[Mesh.ARRAY_NORMAL]
+	for i in vs.size():
+		var d := vs[i].normalized()
+		var p := d / pow(pow(absf(d.x), k) + pow(absf(d.y), k) + pow(absf(d.z), k), 1.0 / k)
+		vs[i] = p * 0.5
+		ns[i] = Vector3(signf(p.x) * pow(absf(p.x), k - 1.0), signf(p.y) * pow(absf(p.y), k - 1.0), signf(p.z) * pow(absf(p.z), k - 1.0)).normalized()
+	arr[Mesh.ARRAY_VERTEX] = vs
+	arr[Mesh.ARRAY_NORMAL] = ns
+	arr[Mesh.ARRAY_TANGENT] = null
+	var m := ArrayMesh.new()
+	m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	return m
+
+
+## A smile: a thin tube along the bottom of a circle (radius r, opening deg degrees), its lowest point at the origin.
+func _arc(r: float, t: float, deg: float) -> ArrayMesh:
+	var key := "arc%.4f/%.4f/%d" % [r, t, int(deg)]
+	if meshes.has(key):
+		return meshes[key]
+	var rows: Array = []
+	for i in 11:
+		var a := deg_to_rad(-90.0 - deg / 2.0 + deg * i / 10.0)
+		var out := Vector3(cos(a), sin(a), 0)
+		var row: Array = []
+		for j in 6:
+			var n := out * cos(TAU * j / 6.0) + Vector3.BACK * sin(TAU * j / 6.0)
+			row.append([out * r + Vector3(0, r, 0) + n * t, n])
+		rows.append(row)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for i in 10:
+		for j in 6:
+			for q in [[i, j], [i + 1, j], [i + 1, (j + 1) % 6], [i, j], [i + 1, (j + 1) % 6], [i, (j + 1) % 6]]:
+				st.set_normal(rows[q[0]][q[1]][1])
+				st.add_vertex(rows[q[0]][q[1]][0])
+	var m := st.commit()
+	meshes[key] = m
+	return m
+
+
+func _xf(pos: Vector3, sc: Vector3, rot := Vector3.ZERO) -> Transform3D:
+	return Transform3D(Basis.from_euler(rot * PI / 180.0) * Basis.from_scale(sc), pos)
+
+
+func _up_to(d: Vector3) -> Basis: # turns +y to point along d
+	var axis := Vector3.UP.cross(d)
+	if axis.length() < 0.0001:
+		return Basis() if d.y > 0 else Basis(Vector3.RIGHT, PI)
+	return Basis(axis.normalized(), Vector3.UP.angle_to(d))
+
+
+func _mp(dst: Node3D, mesh: Variant, m: Material, xf: Transform3D) -> void:
+	var mi := MeshInstance3D.new()
+	mi.mesh = _umesh(mesh) if mesh is String else mesh
+	mi.material_override = m
+	mi.transform = xf
+	dst.add_child(mi)
+
+
+## Where (x, y) on the front of a round part lies (centre c, half-sizes h, roundness k as in _blob): [point, outward normal].
+func _surf(c: Vector3, h: Vector3, x: float, y: float, k := 2.0) -> Array:
+	var dx := absf(x - c.x) / h.x
+	var dy := absf(y - c.y) / h.y
+	var dz := pow(maxf(0.0, 1.0 - pow(dx, k) - pow(dy, k)), 1.0 / k)
+	var n := Vector3(signf(x - c.x) * pow(dx, k - 1.0) / h.x, signf(y - c.y) * pow(dy, k - 1.0) / h.y, pow(dz, k - 1.0) / h.z).normalized()
+	return [Vector3(x, y, c.z + h.z * dz), n]
+
+
+func _on(dst: Node3D, mesh: Variant, m: Material, at: Array, sc: Vector3, out := 0.0) -> void: # a part stuck on a _surf point
+	var n: Vector3 = at[1]
+	_mp(dst, mesh, m, Transform3D(Basis.looking_at(-n, Vector3.UP) * Basis.from_scale(sc), at[0] + n * out))
+
+
+func _spike(dst: Node3D, m: Material, c: Vector3, d: Vector3, from: float, length: float, width: float) -> void:
+	_mp(dst, "cone", m, Transform3D(_up_to(d) * Basis.from_scale(Vector3(width, length, width)), c + d * (from - 0.04 + length / 2.0)))
+
+
+## An eye on a _surf point: white with a pupil, or just the pupil (r = 0). Eyes at one height share a node, so it can blink.
+func _eye(eyes: Dictionary, at: Array, r: float, pr: float, sy := 1.0, glint := false) -> void:
+	var y := snappedf((at[0] as Vector3).y, 0.01)
+	if not eyes.has(y):
+		eyes[y] = Node3D.new()
+	var n: Vector3 = at[1]
+	var b := Basis.looking_at(-n, Vector3.UP)
+	var o: Vector3 = (at[0] as Vector3) - Vector3(0, y, 0)
+	if r > 0:
+		_mp(eyes[y], "sph_lo", mats.white, Transform3D(b * Basis.from_scale(Vector3(r * 2, r * 2, r)), o))
+	var po := o + n * (r * 0.42 if r > 0 else 0.0)
+	_mp(eyes[y], "sph_lo", mats.dark, Transform3D(b * Basis.from_scale(Vector3(pr * 2, pr * 2 * sy, pr)), po))
+	if glint:
+		_mp(eyes[y], "sph_lo", mats.white, Transform3D(b * Basis.from_scale(Vector3.ONE * pr * 0.7), po + n * pr * 0.45 + b.x * pr * 0.3 + b.y * pr * 0.55 * sy))
+
+
+## Bakes the parts under src into one mesh with a surface per material, so a monster is a few draw calls, not ~30.
+func _bake(src: Node3D) -> MeshInstance3D:
+	var by := {} # material -> [vertices, normals, indices]
+	for c in src.get_children():
+		var mi := c as MeshInstance3D
+		var a := mi.mesh.surface_get_arrays(0)
+		var g: Array = by.get_or_add(mi.material_override, [PackedVector3Array(), PackedVector3Array(), PackedInt32Array()])
+		var vs: PackedVector3Array = g[0]
+		var ns: PackedVector3Array = g[1]
+		var ix: PackedInt32Array = g[2]
+		var base := vs.size()
+		var nb := mi.transform.basis.inverse().transposed() # normals stay right under a squashed scale
+		for v in a[Mesh.ARRAY_VERTEX]:
+			vs.append(mi.transform * v)
+		for n in a[Mesh.ARRAY_NORMAL]:
+			ns.append((nb * n).normalized())
+		if a[Mesh.ARRAY_INDEX] == null:
+			for i in (a[Mesh.ARRAY_VERTEX] as PackedVector3Array).size():
+				ix.append(base + i)
+		else:
+			for i in a[Mesh.ARRAY_INDEX]:
+				ix.append(base + i)
+		g[0] = vs
+		g[1] = ns
+		g[2] = ix
+	var am := ArrayMesh.new()
+	for m in by:
+		var arr := []
+		arr.resize(Mesh.ARRAY_MAX)
+		arr[Mesh.ARRAY_VERTEX] = by[m][0]
+		arr[Mesh.ARRAY_NORMAL] = by[m][1]
+		arr[Mesh.ARRAY_INDEX] = by[m][2]
+		am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+		am.surface_set_material(am.get_surface_count() - 1, m)
+	src.free()
+	var out := MeshInstance3D.new()
+	out.mesh = am
+	return out
 
 
 func _is_working(m: Dictionary) -> bool:
@@ -1110,6 +1511,184 @@ func _place_monster(p: Dictionary) -> void:
 	p.desk.position = p.origin + Vector3(PLOT - 3.5, 0.35, PLOT - 2.6)
 	p.mon.position = _monster_spot(p)
 	p.mon.rotation.y = PI if p.working else 0.0
+
+
+# ---------- townsfolk: little people walking about (they go flying when a shell lands near them) ----------
+
+const NPC_SKIN := ["#f6d3b3", "#e8b48e", "#c98e62", "#9c6644", "#f1c7a1"]
+const NPC_TOP := ["#e5484d", "#2a8fd6", "#f2c94c", "#27ae60", "#9b51e0", "#f2994a", "#ffffff", "#56ccf2", "#ef6c9c"]
+const NPC_LEGS := ["#3b4a6b", "#2f3238", "#6b4a2b", "#4f5bd5", "#5e6b73"]
+
+
+func _make_npcs() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 23
+	var ring := PackedVector3Array() # the grass between the ring road and the railway
+	for i in 48:
+		ring.append(Vector3(cos(TAU * i / 48.0), 0, sin(TAU * i / 48.0)) * (RING + 5.5))
+	for k in 6:
+		_npc(rng, ring, true, {"i": rng.randi() % 48, "dir": 1 if k % 2 == 0 else -1})
+	var arms := [Vector3(0, 0, 1), Vector3(0, 0, -1), Vector3(1, 0, 0), Vector3(-1, 0, 0)]
+	for k in 6: # down the avenues: from the roundabout out to the ring road and back
+		var d: Vector3 = arms[k % 4]
+		var side := Vector3(d.z, 0, -d.x) * (4.4 if k < 4 else -4.4)
+		_npc(rng, PackedVector3Array([d * 8 + side, d * 38 + side]), false, {"i": rng.randi() % 2})
+	var park := PackedVector3Array() # kids running round the park pond
+	for i in 12:
+		park.append(Vector3(-15, 0, 20) + Vector3(cos(TAU * i / 12.0), 0, sin(TAU * i / 12.0)) * 6.5)
+	for k in 3:
+		_npc(rng, park, true, {"i": k * 4, "size": 0.68, "speed": rng.randf_range(2.4, 3.0), "hat": Color(NPC_TOP[rng.randi() % NPC_TOP.size()])})
+	for p in plots: # someone walking each path between a home and the city
+		var c: Vector3 = p.origin + Vector3(PLOT / 2.0, 0, PLOT / 2.0)
+		var d := -c.normalized()
+		_npc(rng, PackedVector3Array([c + d * (PLOT / 2.0 + 1.0), -d * (RING + 3.5)]), false, {"i": rng.randi() % 2})
+	if built.has("farm"):
+		for f in [Vector3(-9, 0, -7), Vector3(9, 0, 7)]:
+			var z := rng.randi_range(0, 6) * 1.4 - 4.2
+			_npc(rng, PackedVector3Array([FARM_AT + f + Vector3(-7, 0, z), FARM_AT + f + Vector3(7, 0, z)]), false,
+				{"speed": 0.8, "hat": Color("#e9c46a"), "top": Color("#5b8bd0")})
+	if built.has("harbor"): # a fisher at the end of the pier, rod out
+		var spot := LAKE_AT + Vector3(7.8, 0.7, 0)
+		var n := _npc(rng, PackedVector3Array([spot]), false, {"home_face": -PI / 2, "hat": Color("#e9c46a")})
+		var rod := Node3D.new()
+		rod.position = spot
+		add_child(rod)
+		var pole := _cyl(0.03, 0.05, 3.2, Vector3(-1.1, 1.6, 0), "trunk", rod, 6)
+		pole.rotation.z = deg_to_rad(55)
+		_cyl(0.14, 0.14, 0.12, Vector3(-3.6, -0.6, 0), "roof", rod, 8) # the float
+		n.rod = rod
+	var stn := Vector3(0, 1.0, -TRACK - 3.2) # people waiting at Cave Station
+	for x in [-5.0, -0.2, 3.8]:
+		_npc(rng, PackedVector3Array([stn + Vector3(x, 0, 0.6)]), false, {"home_face": rng.randf_range(-0.4, 0.4)})
+	for t in [Vector3(11.5, 0, 32.0), Vector3(15.5, 0, 33.6)]: # and at the hawker centre
+		_npc(rng, PackedVector3Array([t]), false, {"home_face": rng.randf() * TAU})
+	var hat := Node3D.new() # a brimmed hat, baked into one mesh
+	_mp(hat, "cyl", mats.white, _xf(Vector3.ZERO, Vector3(0.62, 0.04, 0.62)))
+	_mp(hat, "cyl", mats.white, _xf(Vector3(0, 0.1, 0), Vector3(0.36, 0.2, 0.36)))
+	var hat_mesh: Mesh = _bake(hat).mesh
+	var tint := _mat("#ffffff") # each person's colours come from their MultiMesh instance
+	tint.vertex_color_use_as_albedo = true
+	var n0 := npcs.size()
+	for part in [["body", _umesh("box3"), 1], ["head", _umesh("sph"), 1], ["leg", _umesh("caps"), 2], ["arm", _umesh("caps"), 2],
+			["hat", hat_mesh, 1], ["eye", _umesh("sph_lo"), 2]]:
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.use_colors = part[0] != "eye"
+		mm.mesh = part[1]
+		mm.instance_count = n0 * part[2]
+		var mi := MultiMeshInstance3D.new()
+		mi.multimesh = mm
+		mi.material_override = mats.dark if part[0] == "eye" else tint
+		mi.custom_aabb = AABB(Vector3(-R - 60, -20, -R - 60), Vector3(R * 2 + 120, 80, R * 2 + 120))
+		add_child(mi)
+		npc_mm[part[0]] = mm
+	for i in n0:
+		var n: Dictionary = npcs[i]
+		npc_mm.body.set_instance_color(i, n.top)
+		npc_mm.head.set_instance_color(i, n.skin)
+		npc_mm.hat.set_instance_color(i, n.hat)
+		for k in 2:
+			npc_mm.leg.set_instance_color(i * 2 + k, n.legs)
+			npc_mm.arm.set_instance_color(i * 2 + k, n.top)
+		_npc_draw(i, n)
+
+
+func _npc(rng: RandomNumberGenerator, route: PackedVector3Array, loop: bool, o: Dictionary) -> Dictionary:
+	var i: int = o.get("i", 0)
+	var n := {"route": route, "loop": loop, "i": i, "dir": o.get("dir", 1), "speed": o.get("speed", rng.randf_range(1.1, 1.7)),
+		"size": o.get("size", rng.randf_range(0.92, 1.08)), "face": o.get("home_face", rng.randf() * TAU), "home_face": o.get("home_face", 0.0),
+		"t": rng.randf() * TAU, "state": "walk" if route.size() > 1 else "idle", "vel": Vector3.ZERO, "spin": Vector3.ZERO, "rot": Vector3.ZERO,
+		"timer": 0.0, "panic": 0.0, "top": o.get("top", Color(NPC_TOP[rng.randi() % NPC_TOP.size()])),
+		"skin": Color(NPC_SKIN[rng.randi() % NPC_SKIN.size()]), "legs": Color(NPC_LEGS[rng.randi() % NPC_LEGS.size()]),
+		"hat": o.get("hat", Color(NPC_TOP[rng.randi() % NPC_TOP.size()]) if rng.randf() < 0.3 else Color(0, 0, 0, 0))}
+	# start somewhere along the way to the first stop
+	var prev: Vector3 = route[posmod(i - n.dir, route.size())] if route.size() > 1 else route[0]
+	n.pos = prev.lerp(route[i], rng.randf()) if route.size() > 1 else route[0]
+	npcs.append(n)
+	return n
+
+
+func _update_npcs(delta: float) -> void:
+	for i in npcs.size():
+		var n: Dictionary = npcs[i]
+		match n.state:
+			"walk":
+				var tgt: Vector3 = n.route[n.i]
+				var to := Vector3(tgt.x - n.pos.x, 0, tgt.z - n.pos.z)
+				var sp: float = n.speed * (2.6 if n.panic > 0 else 1.0)
+				n.panic = maxf(0.0, n.panic - delta)
+				if to.length() < 0.35:
+					if n.route.size() == 1:
+						n.state = "idle"
+					elif n.loop:
+						n.i = posmod(n.i + n.dir, n.route.size())
+					else:
+						if n.i + n.dir < 0 or n.i + n.dir >= n.route.size():
+							n.dir = -n.dir
+						n.i += n.dir
+				else:
+					n.pos += to.normalized() * minf(sp * delta, to.length())
+					n.pos.y = move_toward(n.pos.y, tgt.y, delta * 2.0)
+					n.face = lerp_angle(n.face, atan2(to.x, to.z), minf(1.0, delta * 8.0))
+					n.t += sp * delta * 4.2
+			"idle":
+				n.face = lerp_angle(n.face, n.home_face, minf(1.0, delta * 4.0))
+				n.t += delta * 1.5
+				n.panic = maxf(0.0, n.panic - delta)
+			"fly":
+				n.vel.y -= GRAV * delta
+				n.pos += n.vel * delta
+				n.rot += n.spin * delta
+				if n.pos.y <= 0.0 and n.vel.y < 0:
+					n.pos.y = 0.0
+					n.state = "down"
+					n.timer = 2.4
+					n.rot = Vector3(-PI / 2, n.rot.y, 0)
+					_puff(n.pos, Color(0.8, 0.72, 0.6, 0.8), 6, 1.5)
+			"down":
+				n.timer -= delta
+				if n.timer <= 0:
+					n.state = "walk"
+					n.rot = Vector3.ZERO
+		if n.has("rod"):
+			(n.rod as Node3D).visible = n.state == "idle"
+		_npc_draw(i, n)
+
+
+func _npc_draw(i: int, n: Dictionary) -> void:
+	var walking: bool = n.state == "walk"
+	var swing := sin(n.t) * 0.7 if walking else 0.0
+	var bob := absf(sin(n.t)) * 0.05 if walking else 0.0
+	var up := 2.6 if n.panic > 0 else 0.0 # arms up when running from a blast
+	var root := Transform3D(Basis.from_euler(Vector3(n.rot.x, n.face + n.rot.y, n.rot.z)) * Basis.from_scale(Vector3.ONE * n.size), n.pos + Vector3(0, bob, 0))
+	if n.state == "idle":
+		root = root * Transform3D(Basis(Vector3.BACK, sin(n.t) * 0.04), Vector3.ZERO)
+	npc_mm.body.set_instance_transform(i, root * _xf(Vector3(0, 0.62, 0), Vector3(0.46, 0.52, 0.3)))
+	npc_mm.head.set_instance_transform(i, root * _xf(Vector3(0, 1.12, 0), Vector3.ONE * 0.46))
+	npc_mm.hat.set_instance_transform(i, root * _xf(Vector3(0, 1.34, 0), Vector3.ONE if (n.hat as Color).a > 0 else Vector3.ZERO))
+	for k in 2:
+		var sx := -0.12 if k == 0 else 0.12
+		var sw := swing if k == 0 else -swing
+		npc_mm.leg.set_instance_transform(i * 2 + k, root * Transform3D(Basis(Vector3.RIGHT, sw), Vector3(sx, 0.42, 0)) * _xf(Vector3(0, -0.2, 0), Vector3(0.16, 0.21, 0.16)))
+		npc_mm.arm.set_instance_transform(i * 2 + k, root * Transform3D(Basis(Vector3.RIGHT, -sw * 0.8 - up) * Basis(Vector3.BACK, sx * 1.2), Vector3(sx * 2.4, 0.84, 0))
+			* _xf(Vector3(0, -0.18, 0), Vector3(0.12, 0.19, 0.12)))
+		npc_mm.eye.set_instance_transform(i * 2 + k, root * _xf(Vector3(sx * 0.8, 1.16, 0.21), Vector3(0.07, 0.09, 0.04)))
+
+
+## Townsfolk near a blast go flying (and get back up); the rest of the neighbourhood runs for a bit.
+func _knock_npcs(at: Vector3, r: float) -> int:
+	var flung := 0
+	for n in npcs:
+		var d := Vector2(n.pos.x - at.x, n.pos.z - at.z).length()
+		if d < r + 2.5 and n.state != "fly":
+			var away := Vector3(n.pos.x - at.x, 0, n.pos.z - at.z).normalized() if d > 0.1 else Vector3.RIGHT
+			n.vel = away * randf_range(5, 9) + Vector3(0, randf_range(7, 11), 0)
+			n.spin = Vector3(randf_range(-9, 9), randf_range(-6, 6), randf_range(-9, 9))
+			n.state = "fly"
+			flung += 1
+		elif d < 24.0:
+			n.panic = 3.5
+	return flung
 
 
 # ---------- train ----------
@@ -1274,8 +1853,19 @@ func _unhandled_input(e: InputEvent) -> void:
 				press_at = e.position
 				press_t = Time.get_ticks_msec()
 				dragging = false
-			elif not dragging and not aiming and touches.size() < 2 and Time.get_ticks_msec() - press_t < 600:
-				_tap(e.position)
+				holding = not aiming
+				hold_t = 0.0
+				hold_hit = {}
+				hold_broke = false
+			else: # a quick tap places; a hold has been breaking blocks
+				var tap := holding and not dragging and not hold_broke and hold_t < HOLD
+				_end_hold()
+				if tap and not aiming and touches.size() < 2:
+					_tap(e.position)
+		elif e.button_index == MOUSE_BUTTON_RIGHT and e.pressed and not aiming: # with a mouse, right click breaks at once
+			var hit := _pick(e.position)
+			if _is_mine(hit):
+				_remove_block(plots[mine], hit.cell)
 	elif e is InputEventMouseMotion and (e.button_mask & MOUSE_BUTTON_MASK_LEFT) and touches.size() < 2:
 		if e.position.distance_to(press_at) > 12:
 			dragging = true
@@ -1286,6 +1876,87 @@ func _unhandled_input(e: InputEvent) -> void:
 			else:
 				yaw -= e.relative.x * 0.3
 				pitch = clampf(pitch + e.relative.y * 0.25, 15.0, 82.0)
+
+
+func _is_mine(hit: Dictionary) -> bool: # a block (not the grass) on my own plot, but not my cannon
+	return not hit.is_empty() and mine >= 0 and not hit.ground and is_same(hit.grid, plots[mine]) and hit.cell != plots[mine].cannon
+
+
+## Holding still on a block of your plot cracks it, then it pops; keep holding and the one behind it goes next.
+func _update_hold(delta: float) -> void:
+	if dragging or aiming or touches.size() >= 2 or picker.visible:
+		_end_hold()
+		return
+	hold_t += delta
+	if hold_t < HOLD:
+		return
+	if hold_hit.is_empty():
+		var hit := _pick(press_at)
+		if not _is_mine(hit):
+			if not hold_broke and not hit.is_empty() and not hit.ground:
+				_hint("Hold a block on your own plot to break it.")
+			_end_hold()
+			return
+		hold_hit = hit
+		hold_brk = 0.0
+		crack.position = hit.at
+		crack.visible = true
+	hold_brk += delta
+	var k := clampf(hold_brk / BREAK, 0.0, 1.0)
+	crack.scale = Vector3.ONE * (1.03 + sin(hold_brk * 70.0) * 0.02 * k) # shudders harder as it cracks
+	crack_mat.albedo_color.a = 0.2 + 0.75 * k
+	hold_ring.k = k
+	hold_ring.position = press_at
+	hold_ring.visible = true
+	hold_ring.queue_redraw()
+	if hold_brk >= BREAK:
+		_remove_block(plots[mine], hold_hit.cell)
+		Input.vibrate_handheld(25)
+		hold_broke = true
+		hold_hit = {}
+		crack.visible = false
+
+
+func _end_hold() -> void:
+	holding = false
+	hold_hit = {}
+	if crack:
+		crack.visible = false
+		hold_ring.visible = false
+
+
+## The ring that fills under your finger while a block cracks.
+class HoldRing extends Control:
+	var k := 0.0
+
+	func _draw() -> void:
+		draw_arc(Vector2.ZERO, 54, 0, TAU, 48, Color(0.16, 0.1, 0.04, 0.45), 12, true)
+		draw_arc(Vector2.ZERO, 54, -PI / 2, -PI / 2 + TAU * k, 48, Color("#ffd34d"), 12, true)
+
+
+func _make_crack() -> void:
+	crack_mat = StandardMaterial3D.new()
+	crack_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	crack_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	crack_mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+	crack_mat.uv1_triplanar = true
+	crack_mat.uv1_offset = Vector3(0.5, 0.5, 0.5)
+	var img := Image.create(16, 16, false, Image.FORMAT_RGBA8) # pixel cracks running out from the middle
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 5
+	for b in 7:
+		var p := Vector2(7.5, 7.5)
+		var d := Vector2.RIGHT.rotated(b * TAU / 7.0 + rng.randf_range(-0.3, 0.3))
+		for st in 10:
+			img.set_pixel(clampi(int(p.x), 0, 15), clampi(int(p.y), 0, 15), Color(0.1, 0.06, 0.03, 1))
+			p += d
+			d = d.rotated(rng.randf_range(-0.6, 0.6))
+	crack_mat.albedo_texture = ImageTexture.create_from_image(img)
+	crack = MeshInstance3D.new()
+	crack.mesh = meshes.cube
+	crack.material_override = crack_mat
+	crack.visible = false
+	add_child(crack)
 
 
 func _pinch_len() -> float:
@@ -1374,7 +2045,8 @@ func _remove_block(p: Dictionary, c: Vector3i) -> void:
 	_settle(p)
 	_rebuild(p)
 	_queue_save()
-	sfx.play("click")
+	var m: String = pr[1]
+	sfx.play("stone" if m in ["stone", "brick", "dark"] else ("glass" if m == "glass" else "wood"), -4.0)
 
 
 # ---------- the cannon: aim by hand, hold to charge, mind the wind ----------
@@ -1461,7 +2133,7 @@ func _fire_pressed() -> void: # FIRE in build mode: step behind the cannon and a
 	aiming = true
 	removing = false
 	remove_btn.modulate = Color.WHITE
-	wind = Vector3(randf_range(-1, 1), 0, randf_range(-1, 1)).normalized() * randf_range(0.0, 5.0)
+	wind = server_wind if api_tok != "" else Vector3(randf_range(-1, 1), 0, randf_range(-1, 1)).normalized() * randf_range(0.0, 5.0)
 	build_bar.visible = false
 	aim_bar.visible = true
 	follow = null
@@ -1470,7 +2142,7 @@ func _fire_pressed() -> void: # FIRE in build mode: step behind the cannon and a
 	_fly(cannon.position + Vector3(0, 3, 0), 16.0, 16.0, 0.7, rad_to_deg(c_yaw))
 	_pose_cannon()
 	_update_wind_label()
-	_hint("Drag to turn and raise the barrel · hold FIRE to charge")
+	_hint("Drag to turn and raise the barrel · hold FIRE to charge" + (" · %d house hits left today" % shots_left if shots_left >= 0 else ""))
 	sfx.play("click")
 
 
@@ -1504,6 +2176,9 @@ func _charge_start() -> void:
 func _charge_end() -> void:
 	if charging:
 		charging = false
+		if shot_pending: # the last shell's result (and the next wind) isn't back yet
+			_hint("Reloading… one second.")
+			return
 		_shoot(power)
 
 
@@ -1511,6 +2186,9 @@ func _shoot(pw: float) -> void:
 	last_power = pw
 	power_mark.position.x = power_bar.size.x * pw - 3
 	ball_v = _dir() * lerpf(VMIN, VMAX, pw)
+	ball_step = 0
+	ball_acc = 0.0
+	shot = {"yaw": c_yaw, "elev": c_elev, "power": pw}
 	var from := _muzzle()
 	_cancel_aim()
 	ball = MeshInstance3D.new()
@@ -1533,20 +2211,27 @@ func _shoot(pw: float) -> void:
 
 
 func _update_ball(delta: float) -> void:
-	if not ball:
-		return
-	ball_v += (wind + Vector3(0, -GRAV, 0)) * delta
-	var next := ball.position + ball_v * delta
+	ball_acc += delta
+	while ball and ball_acc >= DT:
+		ball_acc -= DT
+		_ball_step()
+
+
+func _ball_step() -> void:
+	ball_step += 1
+	ball_v += (wind + Vector3(0, -GRAV, 0)) * DT
+	var next := ball.position + ball_v * DT
 	var g := _grid_at(next)
 	var hit: bool = (not g.is_empty() and g.vox.has(_cell_of(g, next))) or next.y <= 0.3
 	if hit and Vector2(next.x, next.z).length() < R - 0.5:
 		_explode(next)
 		return
-	if Vector2(next.x, next.z).length() > R + 40 or next.y < -60:
+	if Vector2(next.x, next.z).length() > R + 40 or next.y < -60 or ball_step >= MAX_STEPS:
 		ball.queue_free()
 		ball = null
 		follow = null
 		_hint("Over the edge! Into the clouds.")
+		_send_shot(MAX_STEPS)
 		return
 	ball.position = next
 	if randf() < 0.6:
@@ -1559,8 +2244,11 @@ func _explode(at: Vector3) -> void:
 	var removed := 0
 	var hurt := ""
 	var r := 2.6
+	last_hurt = ""
 	for g in _grids():
 		var o: Vector3 = g.origin
+		if mine >= 0 and is_same(g, plots[mine]):
+			continue # your own shells don't break your own house
 		if at.x < o.x - r or at.x > o.x + g.size + r or at.z < o.z - r or at.z > o.z + g.size + r:
 			continue
 		var before: int = g.vox.size()
@@ -1578,12 +2266,16 @@ func _explode(at: Vector3) -> void:
 						g.vox.erase(c)
 						_debris(wp, pr[1] if mats.has(pr[1]) else "wood", (wp - at).normalized() * randf_range(6, 11) + Vector3(0, randf_range(4, 8), 0))
 		if g.vox.size() < before:
+			if g.has("saved") and not g.saved:
+				last_hurt = str(g.m.name)
 			_settle(g)
 			_rebuild(g)
 			removed += before - g.vox.size()
 			hurt = str(g.m.name)
 	removed_total += removed
+	_send_shot(ball_step)
 	var flipped := _knock_cars(at, r)
+	var flung := _knock_npcs(at, r)
 	if at.y < 1.2:
 		_crater(Vector3(at.x, 0, at.z))
 	trauma = 1.0
@@ -1594,6 +2286,8 @@ func _explode(at: Vector3) -> void:
 	_flash(at)
 	if removed > 0:
 		_hint("BOOM! %d blocks off %s." % [removed, hurt if hurt.begins_with("the ") else hurt + "'s house"])
+	elif flung > 0:
+		_hint("BOOM! Somebody goes flying. They'll be fine.")
 	elif flipped > 0:
 		_hint("BOOM! A car goes flying.")
 	else:
@@ -1802,7 +2496,7 @@ func _make_hud() -> void:
 	_place(root, back, Control.PRESET_TOP_LEFT, Vector2(18, 18), Vector2(132, 64))
 	back.pressed.connect(_close)
 	_place(root, _text("CAVE WORLD · FIRST LOOK", 30), Control.PRESET_CENTER_TOP, Vector2(-220, 16), Vector2(440, 40))
-	_place(root, _text("BUILDING SAVES · SHOTS DON'T YET", 20, Color("#ffd34d")), Control.PRESET_CENTER_TOP, Vector2(-220, 52), Vector2(440, 30))
+	_place(root, _text("EVERYTHING YOU DO SAVES", 20, Color("#ffd34d")), Control.PRESET_CENTER_TOP, Vector2(-220, 52), Vector2(440, 30))
 	view_btn = _btn("MAP", Color("#cfeefb"), 24)
 	_place(root, view_btn, Control.PRESET_TOP_RIGHT, Vector2(-158, 18), Vector2(140, 64))
 	view_btn.pressed.connect(_toggle_view)
@@ -1812,7 +2506,10 @@ func _make_hud() -> void:
 	time_label = _text("", 22)
 	time_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_place(root, time_label, Control.PRESET_TOP_RIGHT, Vector2(-318, 156), Vector2(300, 34))
-	hint_label = _text("Drag to look around · tap your plot to build", 24)
+	online_label = _text("", 22, Color("#6dff8a"))
+	online_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_place(root, online_label, Control.PRESET_TOP_RIGHT, Vector2(-318, 188), Vector2(300, 34))
+	hint_label = _text("Drag to look · tap to build · hold to break", 24)
 	_place(root, hint_label, Control.PRESET_CENTER_BOTTOM, Vector2(-340, -190), Vector2(680, 40))
 	# build mode: piece, material, turn, remove, fire
 	build_bar = HBoxContainer.new()
@@ -1839,7 +2536,7 @@ func _make_hud() -> void:
 	remove_btn.pressed.connect(func() -> void:
 		removing = not removing
 		remove_btn.modulate = Color(1, 0.6, 0.6) if removing else Color.WHITE
-		_hint("Tap a piece on your plot to take it away." if removing else "Tap your plot to build.")
+		_hint("Tap a piece on your plot to take it away." if removing else "Tap to build · hold to break.")
 		sfx.play("click"))
 	build_bar.add_child(remove_btn)
 	var fire := _btn("FIRE", Color("#e5383b"), 32)
@@ -1903,6 +2600,11 @@ func _make_hud() -> void:
 	picker.add_theme_stylebox_override("panel", ps)
 	_place(root, picker, Control.PRESET_CENTER, Vector2(-330, -260), Vector2(660, 400))
 	picker.visible = false
+	hold_ring = HoldRing.new()
+	hold_ring.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hold_ring.visible = false
+	root.add_child(hold_ring)
+	_make_crack()
 
 
 func _open_picker(kind: String) -> void:
@@ -2004,6 +2706,8 @@ func _close() -> void:
 # ---------- frame ----------
 
 func _process(delta: float) -> void:
+	if holding:
+		_update_hold(delta)
 	if charging: # power swings up and down while you hold
 		charge_t += delta
 		power = pingpong(charge_t / 1.3, 1.0)
@@ -2013,6 +2717,7 @@ func _process(delta: float) -> void:
 	_update_ball(delta)
 	_update_camera(delta)
 	_update_cars(delta)
+	_update_npcs(delta)
 	train_t += delta * 8.0
 	for i in train.size():
 		(train[i] as Node3D).transform = _track_xf(train_t - i * 2.8)
@@ -2023,9 +2728,14 @@ func _process(delta: float) -> void:
 		if p.working: # typing: a quick little jiggle
 			m.position.y = absf(sin(now * 14.0 + base.x)) * 0.06
 			m.scale = Vector3(1.7 + sin(now * 14.0) * 0.05, 1.7, 1.7)
-		else: # off work: happy bouncing by the door
-			m.scale = Vector3.ONE * 1.7
-			m.position.y = absf(sin(now * 3.0 + base.x)) * 0.35
+		else: # off work: happy bouncing by the door, squashing as it lands
+			var hop := absf(sin(now * 3.0 + base.x))
+			var sq := pow(1.0 - hop, 6.0)
+			m.position.y = hop * 0.35
+			m.scale = Vector3(1.0 + 0.12 * sq, 1.0 - 0.16 * sq + 0.05 * hop, 1.0 + 0.12 * sq) * 1.7
+		var shut := fmod(now + base.z * 0.37, 3.7) < 0.13 # blink every few seconds
+		for e in p.eyes:
+			(e as Node3D).scale.y = 0.12 if shut else 1.0
 	for c in get_tree().get_nodes_in_group("cloud"):
 		var n3 := c as Node3D
 		n3.position = n3.position.rotated(Vector3.UP, n3.get_meta("spin") * delta)
@@ -2052,6 +2762,29 @@ func _run_autotest() -> void:
 	await get_tree().create_timer(0.4).timeout
 	print("AUTOTEST tap placed=%d (%s)" % [p.vox.size() - n0, str(p.vox.get(Vector3i(13, 0, 13), "-"))])
 	assert(p.vox.size() == n0 + 1)
+	# hold to break: the chair cracks, then pops
+	press_at = cam.unproject_position(_cell_pos(p, Vector3i(13, 0, 13)))
+	holding = true
+	hold_t = 0.0
+	hold_broke = false
+	dragging = false
+	await get_tree().create_timer(1.0).timeout
+	var broke := hold_broke
+	_end_hold()
+	print("AUTOTEST hold broke=%s chair=%s" % [str(broke), str(p.vox.get(Vector3i(13, 0, 13), "-"))])
+	assert(broke and not p.vox.has(Vector3i(13, 0, 13)))
+	var kinds := 0 # every monster builds, with eyes that can blink
+	for k in 10:
+		var r3 := Node3D.new()
+		var blink := _monster_parts(r3, k, Color.ORANGE)
+		kinds += 1 if blink.size() > 0 and r3.get_child_count() > 1 else 0
+		r3.free()
+	print("AUTOTEST monsters=%d" % kinds)
+	assert(kinds == 10)
+	var first: Dictionary = npcs[0]
+	var flung := _knock_npcs(first.pos, 2.6)
+	print("AUTOTEST npcs=%d flung=%d state=%s" % [npcs.size(), flung, first.state])
+	assert(npcs.size() > 10 and flung >= 1)
 	for s in STYLES:
 		_apply_style(s)
 	_apply_style("TOON")
@@ -2071,5 +2804,19 @@ func _run_autotest() -> void:
 		_shoot(_aim_at(sh[2]))
 		await get_tree().create_timer(5.0).timeout
 		print("AUTOTEST shot at %s: blocks %d -> %d, craters=%d" % [sh[0], before, sh[1].vox.size() if sh[1] != null else 0, craters.size()])
+	# parity with the server's flyShell: the same shot, ground only, from plot 0
+	c_yaw = 0.7
+	c_elev = 40.0
+	var pv := _dir() * lerpf(VMIN, VMAX, 0.5)
+	var pp: Vector3 = plots[0].origin + Vector3(2.5, 1.0, 14.5) + _dir() * 1.9
+	var st := 0
+	while st < MAX_STEPS:
+		st += 1
+		pv += Vector3(0, -GRAV, 0) * DT
+		pp += pv * DT
+		if pp.y <= 0.3:
+			break
+	print("AUTOTEST parity step=%d at=%.3f,%.3f" % [st, pp.x, pp.z])
+	print("AUTOTEST origins=%s" % str(plots.map(func(q: Dictionary) -> String: return "%d,%d" % [int(q.origin.x), int(q.origin.z)])))
 	print("AUTOTEST plots=%d city_blocks=%d removed=%d cars=%d" % [plots.size(), city.vox.size(), removed_total, cars.size()])
 	get_tree().quit(0 if removed_total > 0 and craters.size() >= 1 else 1)
