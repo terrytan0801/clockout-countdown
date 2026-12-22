@@ -62,6 +62,7 @@ func setup() -> void:
 		var c: Vector3 = AT + PLOTS[i]
 		var wet: MeshInstance3D = w._box(Vector3(SIZE.x - 0.3, 0.03, SIZE.y - 0.3), c + Vector3(0, 0.175, 0), "dirt")
 		wet.material_override = cm.wet
+		wet.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		wet.visible = false
 		wets.append(wet)
 		var tag: Label3D = w._label3d("", 44, Color.WHITE)
@@ -217,6 +218,7 @@ func _build_crops(i: int) -> void:
 			var b := Vector3(x + rng.randf_range(-0.3, 0.3), 0.3, z + rng.randf_range(-0.25, 0.25))
 			_plant(parts, str(c.kind), st, f, Transform3D(Basis(Vector3.UP, rng.randf() * TAU) * Basis.from_scale(Vector3.ONE * rng.randf_range(0.88, 1.12)), b), b)
 	var mi: MeshInstance3D = w._bake(parts)
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF # v1.13: small plants' shadows cost a lot of drawing for little to see
 	mi.position = AT + PLOTS[i]
 	w.add_child(mi)
 	crops[i] = mi
@@ -231,7 +233,7 @@ func _leaves(dst: Node3D, xf: Transform3D, n: int, h: float, length: float) -> v
 	for k in n:
 		var ry := Basis(Vector3.UP, k * 2.4)
 		var y := h * (0.3 + 0.65 * k / maxf(1.0, n - 1.0))
-		w._mp(dst, "sph_lo", cm.leaf if k % 2 == 0 else cm.leaf2, xf * Transform3D(ry * Basis(Vector3.BACK, 0.45) * Basis.from_scale(Vector3(length, 0.06, length * 0.45)), ry * Vector3(length * 0.42, y, 0)))
+		w._mp(dst, "sph_xs", cm.leaf if k % 2 == 0 else cm.leaf2, xf * Transform3D(ry * Basis(Vector3.BACK, 0.45) * Basis.from_scale(Vector3(length, 0.06, length * 0.45)), ry * Vector3(length * 0.42, y, 0)))
 
 
 ## One plant (its own frame xf), the 3D take on village.js plant(): sprout, young, grown, budding; then the crop, or dead.
@@ -239,37 +241,37 @@ func _plant(dst: Node3D, kind: String, st: String, f: float, xf: Transform3D, ba
 	match st:
 		"dead":
 			_put(dst, "cyl", cm.dead, xf, Vector3(0.1, 0.24, 0), Vector3(0.07, 0.55, 0.07), Vector3(0, 0, 34))
-			_put(dst, "sph_lo", cm.dead, xf, Vector3(-0.2, 0.04, 0.1), Vector3(0.44, 0.06, 0.2), Vector3(0, 30, 0))
-			_put(dst, "sph_lo", cm.dead, xf, Vector3(0.28, 0.03, -0.12), Vector3(0.38, 0.05, 0.18), Vector3(0, -40, 0))
+			_put(dst, "sph_xs", cm.dead, xf, Vector3(-0.2, 0.04, 0.1), Vector3(0.44, 0.06, 0.2), Vector3(0, 30, 0))
+			_put(dst, "sph_xs", cm.dead, xf, Vector3(0.28, 0.03, -0.12), Vector3(0.38, 0.05, 0.18), Vector3(0, -40, 0))
 		"ripe":
 			match kind:
 				"radish":
 					_put(dst, "sph_lo", cm.radish, xf, Vector3(0, 0.14, 0), Vector3(0.56, 0.62, 0.56))
 					for k in 3:
 						var ry := Basis(Vector3.UP, k * TAU / 3.0)
-						w._mp(dst, "sph_lo", cm.leaf if k != 1 else cm.leaf2, xf * Transform3D(ry * Basis(Vector3.BACK, -0.35) * Basis.from_scale(Vector3(0.13, 0.5, 0.06)), ry * Vector3(0.09, 0.62, 0)))
+						w._mp(dst, "sph_xs", cm.leaf if k != 1 else cm.leaf2, xf * Transform3D(ry * Basis(Vector3.BACK, -0.35) * Basis.from_scale(Vector3(0.13, 0.5, 0.06)), ry * Vector3(0.09, 0.62, 0)))
 				"tomato":
 					_put(dst, "cyl", w.mats.trunk, xf, Vector3(0.15, 0.75, -0.1), Vector3(0.05, 1.5, 0.05))
 					_put(dst, "cyl", cm.stem, xf, Vector3(0, 0.6, 0), Vector3(0.06, 1.2, 0.06))
 					_leaves(dst, xf, 5, 1.1, 0.44)
 					for t in [[Vector3(0.2, 0.5, 0.14), 0.3, cm.tomato], [Vector3(-0.18, 0.82, 0.12), 0.28, cm.tomato], [Vector3(0.14, 1.08, -0.1), 0.26, cm.tomato], [Vector3(-0.15, 0.4, -0.16), 0.24, cm.orange]]:
-						_put(dst, "sph_lo", t[2], xf, t[0], Vector3.ONE * float(t[1]))
+						_put(dst, "sph_xs", t[2], xf, t[0], Vector3.ONE * float(t[1]))
 				"pumpkin":
 					_put(dst, "sph_lo", cm.pumpkin, xf, Vector3(0, 0.3, 0), Vector3(0.95, 0.62, 0.85))
 					_put(dst, "sph_lo", cm.pumpkin2, xf, Vector3(0, 0.31, 0), Vector3(0.5, 0.64, 0.88))
 					_put(dst, "cyl", cm.dead, xf, Vector3(0.02, 0.68, 0), Vector3(0.08, 0.2, 0.08), Vector3(0, 0, 15))
-					_put(dst, "sph_lo", cm.leaf, xf, Vector3(-0.55, 0.05, 0.25), Vector3(0.5, 0.06, 0.32))
-					_put(dst, "sph_lo", cm.leaf2, xf, Vector3(0.5, 0.05, -0.32), Vector3(0.46, 0.06, 0.3))
+					_put(dst, "sph_xs", cm.leaf, xf, Vector3(-0.55, 0.05, 0.25), Vector3(0.5, 0.06, 0.32))
+					_put(dst, "sph_xs", cm.leaf2, xf, Vector3(0.5, 0.05, -0.32), Vector3(0.46, 0.06, 0.3))
 				_: # monster flower: its face looks south, where the camera usually is
 					_put(dst, "cyl", cm.stem, xf, Vector3(0, 0.78, 0), Vector3(0.07, 1.56, 0.07))
 					_leaves(dst, xf, 3, 0.8, 0.4)
 					var head := Transform3D(Basis.from_scale(xf.basis.get_scale()), base + Vector3(0, 1.65 * xf.basis.get_scale().y, 0))
 					for k in 6:
 						var a := k * TAU / 6.0
-						_put(dst, "sph_lo", cm.purple, head, Vector3(sin(a) * 0.3, cos(a) * 0.3, -0.02), Vector3(0.2, 0.34, 0.08), Vector3(0, 0, -k * 60.0))
+						_put(dst, "sph_xs", cm.purple, head, Vector3(sin(a) * 0.3, cos(a) * 0.3, -0.02), Vector3(0.2, 0.34, 0.08), Vector3(0, 0, -k * 60.0))
 					_put(dst, "cyl", cm.yellow, head, Vector3(0, 0, 0.03), Vector3(0.42, 0.08, 0.42), Vector3(90, 0, 0))
 					for sx in [-1.0, 1.0]:
-						_put(dst, "sph_lo", w.mats.dark, head, Vector3(sx * 0.075, 0.03, 0.08), Vector3(0.07, 0.09, 0.04))
+						_put(dst, "sph_xs", w.mats.dark, head, Vector3(sx * 0.075, 0.03, 0.08), Vector3(0.07, 0.09, 0.04))
 		_: # growing
 			var stage := 0 if f < 0.25 else 1 if f < 0.5 else 2
 			var h: float = [0.22, 0.5, 0.85][stage]
@@ -280,8 +282,8 @@ func _plant(dst: Node3D, kind: String, st: String, f: float, xf: Transform3D, ba
 					"radish":
 						_put(dst, "sph_lo", cm.radish, xf, Vector3(0, 0.05, 0), Vector3.ONE * 0.26)
 					"tomato":
-						_put(dst, "sph_lo", cm.leaf2, xf, Vector3(0.14, 0.55, 0.1), Vector3.ONE * 0.13)
-						_put(dst, "sph_lo", cm.leaf2, xf, Vector3(-0.12, 0.7, -0.06), Vector3.ONE * 0.13)
+						_put(dst, "sph_xs", cm.leaf2, xf, Vector3(0.14, 0.55, 0.1), Vector3.ONE * 0.13)
+						_put(dst, "sph_xs", cm.leaf2, xf, Vector3(-0.12, 0.7, -0.06), Vector3.ONE * 0.13)
 					"pumpkin":
 						_put(dst, "sph_lo", cm.leaf2, xf, Vector3(0.25, 0.08, 0.15), Vector3(0.28, 0.2, 0.25))
 					_:
@@ -593,6 +595,7 @@ func _dirt(n: int) -> void:
 		var dm := StandardMaterial3D.new()
 		dm.albedo_color = Color("#6b4423")
 		dirt.material_override = dm
+		dirt.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		dirt.emitting = false
 		dirt.one_shot = true
 		dirt.explosiveness = 0.9
@@ -669,6 +672,7 @@ func _make_helper() -> void:
 	rm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	rm.albedo_color = Color("#9fdcff")
 	rain.material_override = rm
+	rain.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	rain.emitting = false
 	rain.amount = 90
 	rain.lifetime = 0.55
@@ -755,6 +759,7 @@ func _make_frame() -> void:
 		bm.size = s[0]
 		mi.mesh = bm
 		mi.material_override = frame_mat
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		mi.position = s[1]
 		frame.add_child(mi)
 	frame.visible = false

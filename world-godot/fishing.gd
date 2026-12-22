@@ -776,12 +776,14 @@ func _make_scene() -> void:
 	var lm := MeshInstance3D.new()
 	line = ImmediateMesh.new()
 	lm.mesh = line
+	lm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF # v1.13: effects don't cast shadows
 	props.add_child(lm)
 	shadow = MeshInstance3D.new()
 	var pm := PlaneMesh.new()
 	pm.size = Vector2(0.9, 1.9) # long along its z: a fish seen from above
 	shadow.mesh = pm
 	shadow.material_override = shadow_mat
+	shadow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	shadow.visible = false
 	props.add_child(shadow)
 	var ring_tex := _radial([Color(1, 1, 1, 0), Color(1, 1, 1, 0), Color(1, 1, 1, 0.95), Color(1, 1, 1, 0)], [0.0, 0.6, 0.8, 1.0])
@@ -791,6 +793,7 @@ func _make_scene() -> void:
 		rp.size = Vector2.ONE
 		r.mesh = rp
 		r.material_override = _flat_mat(ring_tex)
+		r.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		r.visible = false
 		props.add_child(r)
 		rings.append(r)
@@ -805,6 +808,7 @@ func _make_scene() -> void:
 	leap.shaded = false
 	leap.no_depth_test = true
 	leap.pixel_size = 0.0045
+	leap.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	leap.visible = false
 	props.add_child(leap)
 	drops = CPUParticles3D.new()
@@ -818,6 +822,7 @@ func _make_scene() -> void:
 	dmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	dmat.albedo_color = Color("#d9f3ff")
 	drops.material_override = dmat
+	drops.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	drops.emitting = false
 	drops.one_shot = true
 	drops.explosiveness = 1.0

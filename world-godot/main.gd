@@ -30,6 +30,7 @@ const SLOTS := [[95, 80], [68, 96], [122, 94], [285, 82], [148, 82], [312, 97], 
 const FARM_AT := Vector3(104, 0, 8)
 const LAKE_AT := Vector3(-116, 0, 14)
 const FARM_GD := preload("res://farm.gd") # v1.12: the farm's plots (farm.gd)
+const TOUR_GD := preload("res://tour.gd") # v1.13: the first-time tour (tour.gd)
 const SHOTS_PER_DAY := 10
 const HOLD := 0.28        # a press longer than this is a hold (breaks blocks), shorter is a tap (places one)
 const BREAK := 0.36       # seconds of holding to break one block
@@ -73,6 +74,9 @@ var rot_btn: Button
 var remove_btn: Button
 var view_btn: Button
 var style_btn: Button
+var fire_btn: Button      # v1.13: the tour points at these three
+var back_btn: Button
+var help_btn: Button
 var angle_label: Label
 var wind_label: Label
 var power_bar: ProgressBar
@@ -147,9 +151,12 @@ var fps_wait := 4.0       # frame-rate watch (v1.10): seconds to wait, then fram
 var fps_n := 0
 var fps_slow := 0
 var fps_t := 0.0
+var fps_stage := 0        # v1.13: 0 as built, 1 capped at 30 fps, 2 no sun shadows, 3 lighter edge smoothing, 4 none
+var warm: Array = []      # v1.13: views still to draw once behind the loading screen, [target, dist, pitch, yaw]
 var hud: Control          # the HUD root, for the parts other scripts add
 var fishing               # fishing.gd (v1.11): fishing, the Bag, coins and Mr. Fishfish
 var farm                  # farm.gd (v1.12): the farm's six plots and Mr. Veggie
+var tour                  # tour.gd (v1.13): the first-time tour
 
 
 func _ready() -> void:
@@ -166,6 +173,7 @@ func _ready() -> void:
 			style = str(s)
 		# v1.9: phones draw the 3D at 1.5 pixels per CSS pixel instead of 3 (a quarter of the work); the HUD stays sharp
 		get_viewport().scaling_3d_scale = clampf(1.5 / maxf(float(str(JavaScriptBridge.eval("window.devicePixelRatio||1"))), 1.0), 0.5, 1.0)
+		get_viewport().msaa_3d = Viewport.MSAA_4X # v1.13: smooth edges and unbroken outlines (_watch_fps steps it down if a phone can't keep up)
 	sfx = Sfx.new()
 	add_child(sfx)
 	_make_env()
@@ -181,6 +189,9 @@ func _ready() -> void:
 	farm = FARM_GD.new()
 	farm.w = self
 	add_child(farm)
+	tour = TOUR_GD.new()
+	tour.w = self
+	add_child(tour)
 	_apply_style(style)
 	_update_sky()
 	var t := Timer.new()
@@ -377,9 +388,38 @@ func _build_world(members: Array, me_id: String, b: Dictionary) -> void:
 		_make_cannon()
 	fishing.setup()
 	farm.setup()
-	_intro()
 	if autotest:
+		_intro()
 		_run_autotest()
+	else:
+		_warm_up()
+
+
+## v1.13: before the loading screen lifts, draw the island once from the places you'll go (the city all round, the
+## farm, the Lake, your plot) and set off an explosion's flash and smoke. The browser compiles each kind of surface the
+## first time it's drawn close up, which took up to a fifth of a second each time: now that happens while you wait.
+func _warm_up() -> void:
+	var home := _plot_center(mine) if mine >= 0 else Vector3.ZERO
+	warm = [[Vector3.ZERO, 70.0, 35.0, 0.0], [Vector3.ZERO, 70.0, 35.0, 90.0], [Vector3.ZERO, 70.0, 35.0, 180.0],
+		[Vector3.ZERO, 70.0, 35.0, 270.0], [FARM_AT, 40.0, 40.0, 0.0], [LAKE_AT, 40.0, 35.0, 0.0], [home, 36.0, 40.0, 0.0],
+		[target, dist, pitch, yaw]]
+	_puff(Vector3(0, 3, 0), Color("#9a8f80"), 4, 3.0)
+	_flash(Vector3(0, 3, 0))
+
+
+func _warm_step() -> void:
+	var v: Array = warm.pop_front()
+	target = v[0]
+	dist = v[1]
+	pitch = v[2]
+	yaw = v[3]
+	if warm.is_empty():
+		if tour.due(): # first time here: the tour shows you round instead of the fly to your plot
+			tour.start()
+		else:
+			_intro()
+		if OS.has_feature("web"): # shell.html lifts the loading screen now
+			JavaScriptBridge.eval("window.cwWarm=1;window.cwWarmed&&window.cwWarmed()")
 
 
 func _grids() -> Array: # plots and the city first: the trees' grid covers the whole island
@@ -607,6 +647,7 @@ func _label3d(text: String, size: int, col: Color) -> Label3D:
 	l.modulate = col
 	l.pixel_size = 0.016
 	l.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	l.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	return l
 
 
@@ -650,7 +691,7 @@ func _make_env() -> void:
 	sun = DirectionalLight3D.new()
 	sun.shadow_enabled = true
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS # v1.9: 4 splits drew the island 4 extra times a frame; 2 halves the frame time
-	sun.directional_shadow_max_distance = 160.0
+	sun.directional_shadow_max_distance = 120.0 # v1.13: was 160; shadows past 120 m are specks, and fewer casters means ~20% fewer draw calls up close
 	add_child(sun)
 
 
@@ -675,7 +716,10 @@ func _make_island() -> void:
 		var s := SphereMesh.new()
 		s.radius = rng.randf_range(9, 16)
 		s.height = s.radius * 1.1
+		s.radial_segments = 16 # v1.13: the default 64x32 drew 4,224 triangles a cloud
+		s.rings = 8
 		c.mesh = s
+		c.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		var cm := StandardMaterial3D.new()
 		cm.albedo_color = Color(1, 1, 1, 0.92)
 		cm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -754,6 +798,8 @@ func _make_city() -> void:
 		var s := SphereMesh.new()
 		s.radius = 1.4
 		s.height = 2.8
+		s.radial_segments = 24
+		s.rings = 12
 		dome.mesh = s
 		dome.material_override = mats.white
 		dome.position = Vector3(0, 15.4, 0)
@@ -1354,20 +1400,20 @@ func _umesh(key: String) -> Mesh:
 	var m: Mesh
 	if key.begins_with("box"):
 		m = _blob(float(key.substr(3)))
-	elif key in ["sph", "sph_lo", "hemi"]:
+	elif key in ["sph", "sph_lo", "sph_xs", "hemi"]: # sph_xs (v1.13): leaves, eyes and other small bits
 		var sp := SphereMesh.new()
 		sp.radius = 0.5
 		sp.height = 0.5 if key == "hemi" else 1.0
 		sp.is_hemisphere = key == "hemi"
-		sp.radial_segments = 12 if key == "sph_lo" else 24
-		sp.rings = 6 if key == "sph_lo" else 12
+		sp.radial_segments = {"sph_lo": 12, "sph_xs": 8}.get(key, 24)
+		sp.rings = {"sph_lo": 6, "sph_xs": 4}.get(key, 12)
 		m = sp
-	elif key == "caps":
+	elif key in ["caps", "caps_lo"]: # caps_lo (v1.13): townsfolk's arms and legs
 		var cp := CapsuleMesh.new()
 		cp.radius = 0.5
 		cp.height = 2.0
-		cp.radial_segments = 16
-		cp.rings = 4
+		cp.radial_segments = 8 if key == "caps_lo" else 16
+		cp.rings = 1 if key == "caps_lo" else 4
 		m = cp
 	else: # cyl, cone (point up), cone_dn (point down)
 		var cy := CylinderMesh.new()
@@ -1601,8 +1647,8 @@ func _make_npcs() -> void:
 	var tint := _mat("#ffffff") # each person's colours come from their MultiMesh instance
 	tint.vertex_color_use_as_albedo = true
 	var n0 := npcs.size()
-	for part in [["body", _umesh("box3"), 1], ["head", _umesh("sph"), 1], ["leg", _umesh("caps"), 2], ["arm", _umesh("caps"), 2],
-			["hat", hat_mesh, 1], ["eye", _umesh("sph_lo"), 2]]:
+	for part in [["body", _umesh("box3"), 1], ["head", _umesh("sph_lo"), 1], ["leg", _umesh("caps_lo"), 2], ["arm", _umesh("caps_lo"), 2],
+			["hat", hat_mesh, 1], ["eye", _umesh("sph_xs"), 2]]: # v1.13: low-poly parts; 29 people were 107k triangles
 		var mm := MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
 		mm.use_colors = part[0] != "eye"
@@ -1612,6 +1658,8 @@ func _make_npcs() -> void:
 		mi.multimesh = mm
 		mi.material_override = mats.dark if part[0] == "eye" else tint
 		mi.custom_aabb = AABB(Vector3(-R - 60, -20, -R - 60), Vector3(R * 2 + 120, 80, R * 2 + 120))
+		if part[0] == "eye":
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(mi)
 		npc_mm[part[0]] = mm
 	for i in n0:
@@ -2111,9 +2159,12 @@ func _make_cannon() -> void:
 	var ds := SphereMesh.new()
 	ds.radius = 0.18
 	ds.height = 0.36
+	ds.radial_segments = 8 # v1.13: 12 default spheres were 50k triangles while aiming
+	ds.rings = 4
 	dm.mesh = ds
 	dm.instance_count = 12
 	guide.multimesh = dm
+	guide.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var wm := StandardMaterial3D.new()
 	wm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	wm.albedo_color = Color.WHITE
@@ -2235,6 +2286,8 @@ func _shoot(pw: float) -> void:
 	var s := SphereMesh.new()
 	s.radius = 0.5
 	s.height = 1.0
+	s.radial_segments = 16
+	s.rings = 8
 	(ball as MeshInstance3D).mesh = s
 	(ball as MeshInstance3D).material_override = mats.dark
 	ball.position = from
@@ -2413,7 +2466,10 @@ func _puff(at: Vector3, col: Color, n: int, speed: float) -> void:
 	var s := SphereMesh.new()
 	s.radius = 0.35
 	s.height = 0.7
+	s.radial_segments = 8 # v1.13: each puff was a 4,224-triangle sphere, times every particle
+	s.rings = 4
 	cp.mesh = s
+	cp.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var m := StandardMaterial3D.new()
 	m.albedo_color = col
 	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -2454,7 +2510,10 @@ func _flash(at: Vector3) -> void:
 	var s := SphereMesh.new()
 	s.radius = 1.0
 	s.height = 2.0
+	s.radial_segments = 16
+	s.rings = 8
 	fb.mesh = s
+	fb.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var m := StandardMaterial3D.new()
 	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -2541,11 +2600,15 @@ func _make_hud() -> void:
 	var back := _btn("2D HOME", Color("#ffd34d"), 20) # the Home tab opens this world; this goes to the old 2D home
 	_place(root, back, Control.PRESET_TOP_LEFT, Vector2(18, 18), Vector2(132, 64))
 	back.pressed.connect(_close)
+	back_btn = back
 	_place(root, _text("CAVE WORLD · FIRST LOOK", 30), Control.PRESET_CENTER_TOP, Vector2(-220, 16), Vector2(440, 40))
 	_place(root, _text("EVERYTHING YOU DO SAVES", 20, Color("#ffd34d")), Control.PRESET_CENTER_TOP, Vector2(-220, 52), Vector2(440, 30))
 	view_btn = _btn("MAP", Color("#cfeefb"), 24)
 	_place(root, view_btn, Control.PRESET_TOP_RIGHT, Vector2(-158, 18), Vector2(140, 64))
 	view_btn.pressed.connect(_toggle_view)
+	help_btn = _btn("?", Color("#cfeefb"), 30) # v1.13: plays the tour again
+	_place(root, help_btn, Control.PRESET_TOP_LEFT, Vector2(18, 222), Vector2(72, 60))
+	help_btn.pressed.connect(func() -> void: tour.start())
 	style_btn = _btn("LOOK: TOON", Color("#ffffff"), 20)
 	_place(root, style_btn, Control.PRESET_TOP_RIGHT, Vector2(-198, 92), Vector2(180, 56))
 	style_btn.pressed.connect(_next_style)
@@ -2590,6 +2653,7 @@ func _make_hud() -> void:
 	_white_text(fire)
 	fire.pressed.connect(_fire_pressed)
 	build_bar.add_child(fire)
+	fire_btn = fire
 	# aim mode: cancel, angle and wind over the power bar, hold to charge
 	aim_bar = HBoxContainer.new()
 	aim_bar.add_theme_constant_override("separation", 10)
@@ -2752,25 +2816,38 @@ func _close() -> void:
 # ---------- frame ----------
 
 ## v1.10: a phone that can't keep up with 60 fps runs at a steady 30 instead of stuttering between the two.
+## v1.13: one that can't keep up with 30 either loses the sun's shadows, then half the edge smoothing, then the rest.
 func _watch_fps(delta: float, force := false) -> void:
-	if Engine.max_fps == 30 or not (OS.has_feature("web") or force):
+	if fps_stage >= 4 or not (OS.has_feature("web") or force):
 		return
-	if fps_wait > 0.0: # the first seconds build the world and compile shaders
+	if fps_wait > 0.0: # the first seconds build the world and compile shaders; each step gets a moment to settle
 		fps_wait -= delta
 		return
 	fps_t += delta
 	fps_n += 1
-	if delta > 0.022: # a frame that missed the screen's refresh
+	if delta > (0.022 if fps_stage == 0 else 0.045): # a frame that missed the screen's refresh (at 30 fps: missed two)
 		fps_slow += 1
 	if fps_t >= 5.0:
 		if fps_slow * 4 > fps_n: # more than a quarter of the frames came late
-			Engine.max_fps = 30
+			fps_stage += 1
+			match fps_stage:
+				1:
+					Engine.max_fps = 30
+				2:
+					sun.shadow_enabled = false
+				3:
+					get_viewport().msaa_3d = Viewport.MSAA_2X
+				_:
+					get_viewport().msaa_3d = Viewport.MSAA_DISABLED
+			fps_wait = 2.0
 		fps_t = 0.0
 		fps_n = 0
 		fps_slow = 0
 
 
 func _process(delta: float) -> void:
+	if not warm.is_empty():
+		_warm_step()
 	_watch_fps(delta)
 	if holding:
 		_update_hold(delta)
@@ -2891,9 +2968,14 @@ func _run_autotest() -> void:
 	var fps_fast := Engine.max_fps
 	for i in 200:
 		_watch_fps(0.034, true)
-	print("AUTOTEST fps cap after fast=%d after slow=%d" % [fps_fast, Engine.max_fps])
-	var fps_ok := fps_fast == 0 and Engine.max_fps == 30
+	var fps_capped := Engine.max_fps
+	for i in 200: # v1.13: still slow at 30 fps: the shadows go
+		_watch_fps(0.06, true)
+	print("AUTOTEST fps cap after fast=%d after slow=%d shadows_after_slower=%s" % [fps_fast, fps_capped, sun.shadow_enabled])
+	var fps_ok := fps_fast == 0 and fps_capped == 30 and not sun.shadow_enabled
 	Engine.max_fps = 0
+	sun.shadow_enabled = true
+	fps_stage = 0
 	# fishing (v1.11), against the demo world's pretend server: wait for the bite, hook it, reel it in, sell it
 	fishing.open("pond")
 	fishing.fish = {"kind": "koi", "size": 50, "hard": 3}
@@ -2933,4 +3015,15 @@ func _run_autotest() -> void:
 	print("AUTOTEST farm planted=%s ripe=%s picked=%d empty_after=%s sold_for=%d bag_after=%d" % [planted, ripe, picked, farm.crops[2] == null, fishing.coins - c1, fishing.bag.size()])
 	var farm_ok: bool = planted and ripe and picked == 2 and farm.crops[2] == null and fishing.coins > c1 and fishing.bag.is_empty()
 	farm.close(false)
-	get_tree().quit(0 if removed_total > 0 and craters.size() >= 1 and fps_ok and fish_ok and farm_ok else 1)
+	# the tour (v1.13): every step shows, its buttons get a ring, and NEXT through the end closes it
+	tour.start()
+	var t_steps: int = tour.steps.size()
+	var t_rings := 0
+	var t_shown := 0
+	while tour.root:
+		t_shown += 1
+		t_rings += tour.rings.size()
+		tour._next()
+	print("AUTOTEST tour steps=%d shown=%d rings=%d closed=%s" % [t_steps, t_shown, t_rings, tour.root == null])
+	var tour_ok: bool = t_steps == 7 and t_shown == 7 and t_rings >= 6
+	get_tree().quit(0 if removed_total > 0 and craters.size() >= 1 and fps_ok and fish_ok and farm_ok and tour_ok else 1)

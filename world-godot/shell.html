@@ -239,10 +239,18 @@ const engine = new Engine(GODOT_CONFIG);
       }
     },
   }).then(() => {
-    clearInterval(tipTimer);
-    load.classList.add("done");
-    load.setAttribute("aria-busy", "false");
-    setTimeout(() => load.remove(), 550);
+    let lifted = false;
+    const lift = () => {
+      if (lifted) return;
+      lifted = true;
+      clearInterval(tipTimer);
+      load.classList.add("done");
+      load.setAttribute("aria-busy", "false");
+      setTimeout(() => load.remove(), 550);
+    };
+    // v1.13: the game first draws the island from a few places behind this screen (so it doesn't stall the first time
+    // you look somewhere), then calls cwWarmed(). Never wait more than 8 seconds for it.
+    if (window.cwWarm) lift(); else { window.cwWarmed = lift; setTimeout(lift, 8000); }
   }, fail);
 }());
 </script>

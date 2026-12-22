@@ -204,7 +204,7 @@ body{background:#4aa6e0;overflow:hidden;touch-action:none;color:#fff;font-family
 </script>
 <script src="index.js"></script>
 <script>
-const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":245676,"index.wasm":32012415},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
+const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":254404,"index.wasm":32012415},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
 const engine = new Engine(GODOT_CONFIG);
 (function () {
   const load = document.getElementById("load"), bar = document.getElementById("bar"), fill = document.getElementById("fill"),
@@ -239,10 +239,18 @@ const engine = new Engine(GODOT_CONFIG);
       }
     },
   }).then(() => {
-    clearInterval(tipTimer);
-    load.classList.add("done");
-    load.setAttribute("aria-busy", "false");
-    setTimeout(() => load.remove(), 550);
+    let lifted = false;
+    const lift = () => {
+      if (lifted) return;
+      lifted = true;
+      clearInterval(tipTimer);
+      load.classList.add("done");
+      load.setAttribute("aria-busy", "false");
+      setTimeout(() => load.remove(), 550);
+    };
+    // v1.13: the game first draws the island from a few places behind this screen (so it doesn't stall the first time
+    // you look somewhere), then calls cwWarmed(). Never wait more than 8 seconds for it.
+    if (window.cwWarm) lift(); else { window.cwWarmed = lift; setTimeout(lift, 8000); }
   }, fail);
 }());
 </script>
