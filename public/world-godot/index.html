@@ -28,7 +28,7 @@ body{background:#4aa6e0;overflow:hidden;touch-action:none;color:#fff;font-family
 .c4{top:80%;left:-40%;animation-duration:36s;scale:1.3}
 @keyframes cwdrift{to{translate:230vw 0}}
 .cw-far{position:absolute;width:24vmin;opacity:.55;filter:saturate(.6) brightness(1.08)}
-.f1{left:4%;top:38%;animation:cwfloat 7s ease-in-out infinite}.f2{right:3%;top:58%;width:17vmin;animation:cwfloat 6s -2s ease-in-out infinite}
+.f1{right:2%;top:31%;animation:cwfloat 7s ease-in-out infinite}.f2{left:3%;top:71%;width:17vmin;animation:cwfloat 6s -2s ease-in-out infinite}
 /* the logo: chunky letters, each its own little tilt, dark outline and a gradient fill on top */
 .cw-title{position:relative;z-index:2;text-align:center;animation:cwbob 3.2s ease-in-out infinite;margin-top:1vh}
 .cw-word{display:flex;justify-content:center;line-height:.8}
@@ -138,7 +138,7 @@ body{background:#4aa6e0;overflow:hidden;touch-action:none;color:#fff;font-family
       const down = (p, k = 1) => [p[0], p[1] + S * k];
       minx = Math.min(minx, D[0]); maxx = Math.max(maxx, B[0]); miny = Math.min(miny, A[1] - (it.mon ? S * 1.8 : 0)); maxy = Math.max(maxy, C[1] + S);
       if (it.mon) {
-        const m = it.mon, w = S * 1.75, X = C[0], Y = (A[1] + C[1]) / 2;
+        const m = it.mon, w = S * 2.1, X = C[0], Y = (A[1] + C[1]) / 2;
         out += '<g class="cw-mon" style="--mc:' + m.col + '"><g class="cw-hop" style="animation-delay:' + m.delay + 's">' +
           m.svg.replace("<svg ", '<svg x="' + (X - w / 2).toFixed(1) + '" y="' + (Y - w * 0.93).toFixed(1) + '" width="' + w + '" height="' + w + '" ') + "</g></g>";
         continue;
@@ -182,8 +182,8 @@ body{background:#4aa6e0;overflow:hidden;touch-action:none;color:#fff;font-family
     put(x0, 6, z0, "#5b5f66", "#5b5f66");
   };
   const hill = (put, filled) => { for (let x = -4; x <= -2; x++) for (let z = -4; z <= -2; z++) if (filled.has(x + ",0," + z)) put(x, 1, z, "#7cc96b", "#8a5a32", "grass"); };
-  const scene = { r: 5.3, path: new Set(["1,0", "1,-1", "0,0", "0,1", "-1,1", "2,1", "-1,2", "-1,3"]),
-    extra: [hill, tree(-3, 2, -3), house(1, -3, "#d99a5b", "#e5484d"), house(-4, 1, "#f4f1ea", "#4f5bd5"), tower(3, -1), tree(0, 1, -5)] };
+  const scene = { r: 5.3, path: new Set(["0,-1", "0,0", "1,0", "0,1", "-1,1", "2,1", "-1,2", "-1,3"]),
+    extra: [hill, tree(-3, 2, -3), house(-1, -3, "#d99a5b", "#e5484d"), house(-4, 1, "#f4f1ea", "#4f5bd5"), tower(3, -1), tree(0, 1, -5)] };
   build(document.getElementById("island"), scene);
   build(document.getElementById("far1"), { r: 2.2, extra: [tree(0, 1, 0)] });
   build(document.getElementById("far2"), { r: 1.7, extra: [house(-1, -1, "#f4f1ea", "#e5484d")] });
@@ -204,7 +204,7 @@ body{background:#4aa6e0;overflow:hidden;touch-action:none;color:#fff;font-family
 </script>
 <script src="index.js"></script>
 <script>
-const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":167352,"index.wasm":32012415},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
+const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":167960,"index.wasm":32012415},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
 const engine = new Engine(GODOT_CONFIG);
 (function () {
   const load = document.getElementById("load"), bar = document.getElementById("bar"), fill = document.getElementById("fill"),

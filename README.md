@@ -1,4 +1,4 @@
-# Clock-out Countdown · v1.8
+# Clock-out Countdown · v1.9
 
 A phone app (PWA) where friends live together in a **cave** and count down to clock-out.
 
@@ -315,6 +315,8 @@ All the numbers are in `COINS` and `SHOP` at the top of `netlify/lib/handler.mjs
 **v1.7.** The Siege button is gone from the bottom bar (Terry's call; building and raiding live in the 3D Cave World now). Its loader went with it; `public/siege.js` and the server's Siege routes are untouched.
 
 **v1.8.** A faster API. A check on 22 Dec found no congestion (about 600 API calls a day, no server errors); the time goes on the trip to the functions in us-east-1 and on storage reads made one after another. `state` now starts the player's own reads and the cave's reads together and reads each member's overtime, zap and push status alongside their person record: a full state is 4 rounds of reads instead of 5 (190 ms instead of 233 ms with 40 ms reads). `ping` writes the usage counter after answering (`later`), so it answers after one read. The functions only load the database driver (`pg`, `@netlify/database`, about 0.4 s) where the exchange is switched on, so the real site's cold starts are lighter.
+
+**v1.9.** Cave World is faster. The sun's shadows use 2 splits instead of Godot's default 4, which drew everything that casts a shadow four extra times a frame (at the plot view 2.6M triangles a frame, now 1.6M; 12.3 ms a frame on a desktop test, now 5.9). On phones the 3D draws at 1.5 pixels per CSS pixel (`scaling_3d_scale`: 0.5 on a 3x screen, 0.75 on 2x, 1 on a computer) while the HUD stays sharp. Opening skips a request: `openWorld3D()` leaves the cave the app already has in `window.caveWorldBoot` (my id, the members in join order, `built`), so the game builds at once instead of asking `/api/state` again, and asks `/api/world` while it builds (opened on its own it still asks `/api/state`). `GET /api/world` runs its reads together (wrev, members, wonline, wwind, the wshot list, the heal check) and writes `wonline` after it has answered.
 
 **Fluff's Cloud Shield (v50).** Fluff's power is now Cloud Shield (it keeps the weather too): zaps take 20% less of a Fluff's coins at Lv1, 40% less at Lv2, and at Lv3 the first grab of each day is blocked entirely.
 

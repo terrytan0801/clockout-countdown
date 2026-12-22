@@ -155,6 +155,8 @@ func _ready() -> void:
 		var s = JavaScriptBridge.eval("localStorage.getItem('world.style')||''")
 		if s != null and str(s) in STYLES:
 			style = str(s)
+		# v1.9: phones draw the 3D at 1.5 pixels per CSS pixel instead of 3 (a quarter of the work); the HUD stays sharp
+		get_viewport().scaling_3d_scale = clampf(1.5 / maxf(float(str(JavaScriptBridge.eval("window.devicePixelRatio||1"))), 1.0), 0.5, 1.0)
 	sfx = Sfx.new()
 	add_child(sfx)
 	_make_env()
@@ -189,6 +191,12 @@ func _load_cave() -> void:
 		_build_world(DEMO, "me", {})
 		return
 	api_tok = str(tok)
+	# v1.9: the app that opened us already has the cave, so skip asking /api/state again, and fetch the plots while building
+	var boot = JSON.parse_string(str(JavaScriptBridge.eval("(()=>{try{return JSON.stringify(parent!==window&&parent.caveWorldBoot||null)}catch(e){return 'null'}})()")))
+	if boot is Dictionary and boot.get("members") is Array and boot.get("me") != null:
+		_fetch_world() # answered after the build below, which runs in this same frame
+		_build_world(boot.members, str(boot.me), boot.built if boot.get("built") is Dictionary else {})
+		return
 	var req := HTTPRequest.new()
 	add_child(req)
 	req.request_completed.connect(func(_r: int, code: int, _h: PackedStringArray, body: PackedByteArray) -> void:
@@ -619,6 +627,7 @@ func _make_env() -> void:
 	add_child(we)
 	sun = DirectionalLight3D.new()
 	sun.shadow_enabled = true
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS # v1.9: 4 splits drew the island 4 extra times a frame; 2 halves the frame time
 	sun.directional_shadow_max_distance = 160.0
 	add_child(sun)
 

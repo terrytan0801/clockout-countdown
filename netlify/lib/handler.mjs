@@ -1684,15 +1684,16 @@ export function makeApp({ store, webpush, now = () => Date.now(), adminKey = nul
       if (route === "world" || route.startsWith("world/")) {
         if (!me.cave) return json({ error: "Join a cave first." }, 409);
         const cid = me.cave;
-        if (route === "world" && method === "GET") {
-          const seen = url.searchParams.get("rv"), wr = (await getJSON(`wrev/${cid}`))?.rv || "0";
-          const t = now(), [members, onl] = await Promise.all([caveMembers(cid), getJSON(`wonline/${cid}`, {})]);
-          if (!onl[me.id] || t - onl[me.id] > 10000) await store.setJSON(`wonline/${cid}`, { ...onl, [me.id]: t }); // shortcut: two people writing at once can drop one; it heals on the next ask
-          let wind = await getJSON(`wwind/${me.id}`);
+        if (route === "world" && method === "GET") { // v1.9: the reads run together (they ran one after another, ~0.55 s)
+          const seen = url.searchParams.get("rv"), t = now(), mp = caveMembers(cid);
+          const [wrec, members, onl, wind0, shotKeys, healed] = await Promise.all([getJSON(`wrev/${cid}`), mp, getJSON(`wonline/${cid}`, {}),
+            getJSON(`wwind/${me.id}`), keys(`wshot/${me.id}/${sgDay(t)}/`), mp.then((m) => healDue(cid, m, t))]);
+          if (!onl[me.id] || t - onl[me.id] > 10000) await later(ctx, store.setJSON(`wonline/${cid}`, { ...onl, [me.id]: t })); // shortcut: two people writing at once can drop one; it heals on the next ask
+          let wind = wind0;
           if (!wind) { wind = newWind(); await store.setJSON(`wwind/${me.id}`, wind); }
           const extra = { wind, online: members.filter((p) => p.id === me.id || t - (onl[p.id] || 0) < WORLD.onlineMs).map((p) => p.id),
-            shotsLeft: Math.max(0, WORLD.shotsPerDay - (await keys(`wshot/${me.id}/${sgDay(t)}/`)).length) };
-          const wr2 = (await healDue(cid, members, t)) ? (await getJSON(`wrev/${cid}`))?.rv || "0" : wr;
+            shotsLeft: Math.max(0, WORLD.shotsPerDay - shotKeys.length) };
+          const wr2 = (healed ? (await getJSON(`wrev/${cid}`))?.rv : wrec?.rv) || "0"; // healing bumps wrev, so read it again then
           if (seen && seen === wr2) return json({ same: true, rv: wr2, ...extra });
           const plots = await Promise.all(members.map(async (p) => {
             const w = await getJSON(`wplot/${p.id}`);
