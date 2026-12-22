@@ -141,6 +141,11 @@ var npc_mm := {}          # part -> MultiMesh (all townsfolk are six MultiMeshes
 var autotest := false
 var removed_total := 0
 var last_hurt := ""       # whose never-saved house the last shell hit locally ("" if none)
+var sky_min := -1         # the Singapore minute the sky was last set for
+var fps_wait := 4.0       # frame-rate watch (v1.10): seconds to wait, then frames, late frames and time in this window
+var fps_n := 0
+var fps_slow := 0
+var fps_t := 0.0
 
 
 func _ready() -> void:
@@ -256,12 +261,15 @@ func _fetch_world() -> void:
 				var p: Dictionary = plots[i]
 				if str(p.m.id) != str(w.pid) or (i == mine and (save_timer.time_left > 0 or saving)):
 					continue # never undo my own unsaved building
-				p.vox.clear()
+				var v := {}
 				for c in w.cells:
-					p.vox[Vector3i(int(c[0]), int(c[1]), int(c[2]))] = str(c[3])
+					v[Vector3i(int(c[0]), int(c[1]), int(c[2]))] = str(c[3])
 				if i == mine:
-					p.vox.erase(p.cannon)
-				_rebuild(p))
+					v.erase(p.cannon)
+				if v != p.vox: # v1.10: every answer brings every plot; only rebuild the ones that changed
+					p.vox.clear()
+					p.vox.merge(v)
+					_rebuild(p))
 
 
 ## The server flies the same shell (up to the step ours burst on, e.g. on a tree) and saves what it broke.
@@ -2452,6 +2460,9 @@ func _sg_time() -> Dictionary:
 
 func _update_sky() -> void:
 	var t := _sg_time()
+	if int(t.hour) * 60 + int(t.minute) == sky_min:
+		return # v1.10: setting the sky re-renders its reflections; once a minute is plenty (it was every second)
+	sky_min = int(t.hour) * 60 + int(t.minute)
 	var h: float = t.hour + t.minute / 60.0
 	var day := clampf((h - 6.5) / 13.0, 0.0, 1.0) # 6:30 am to 7:30 pm
 	var up := sin(day * PI)
@@ -2714,7 +2725,27 @@ func _close() -> void:
 
 # ---------- frame ----------
 
+## v1.10: a phone that can't keep up with 60 fps runs at a steady 30 instead of stuttering between the two.
+func _watch_fps(delta: float, force := false) -> void:
+	if Engine.max_fps == 30 or not (OS.has_feature("web") or force):
+		return
+	if fps_wait > 0.0: # the first seconds build the world and compile shaders
+		fps_wait -= delta
+		return
+	fps_t += delta
+	fps_n += 1
+	if delta > 0.022: # a frame that missed the screen's refresh
+		fps_slow += 1
+	if fps_t >= 5.0:
+		if fps_slow * 4 > fps_n: # more than a quarter of the frames came late
+			Engine.max_fps = 30
+		fps_t = 0.0
+		fps_n = 0
+		fps_slow = 0
+
+
 func _process(delta: float) -> void:
+	_watch_fps(delta)
 	if holding:
 		_update_hold(delta)
 	if charging: # power swings up and down while you hold
@@ -2828,4 +2859,13 @@ func _run_autotest() -> void:
 	print("AUTOTEST parity step=%d at=%.3f,%.3f" % [st, pp.x, pp.z])
 	print("AUTOTEST origins=%s" % str(plots.map(func(q: Dictionary) -> String: return "%d,%d" % [int(q.origin.x), int(q.origin.z)])))
 	print("AUTOTEST plots=%d city_blocks=%d removed=%d cars=%d" % [plots.size(), city.vox.size(), removed_total, cars.size()])
-	get_tree().quit(0 if removed_total > 0 and craters.size() >= 1 else 1)
+	fps_wait = 0.0 # the frame-rate watch: 60 fps frames keep it uncapped, then late frames switch it to 30
+	for i in 400:
+		_watch_fps(1.0 / 60.0, true)
+	var fps_fast := Engine.max_fps
+	for i in 200:
+		_watch_fps(0.034, true)
+	print("AUTOTEST fps cap after fast=%d after slow=%d" % [fps_fast, Engine.max_fps])
+	var fps_ok := fps_fast == 0 and Engine.max_fps == 30
+	Engine.max_fps = 0
+	get_tree().quit(0 if removed_total > 0 and craters.size() >= 1 and fps_ok else 1)

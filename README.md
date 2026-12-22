@@ -1,4 +1,4 @@
-# Clock-out Countdown · v1.9
+# Clock-out Countdown · v1.10
 
 A phone app (PWA) where friends live together in a **cave** and count down to clock-out.
 
@@ -317,6 +317,8 @@ All the numbers are in `COINS` and `SHOP` at the top of `netlify/lib/handler.mjs
 **v1.8.** A faster API. A check on 22 Dec found no congestion (about 600 API calls a day, no server errors); the time goes on the trip to the functions in us-east-1 and on storage reads made one after another. `state` now starts the player's own reads and the cave's reads together and reads each member's overtime, zap and push status alongside their person record: a full state is 4 rounds of reads instead of 5 (190 ms instead of 233 ms with 40 ms reads). `ping` writes the usage counter after answering (`later`), so it answers after one read. The functions only load the database driver (`pg`, `@netlify/database`, about 0.4 s) where the exchange is switched on, so the real site's cold starts are lighter.
 
 **v1.9.** Cave World is faster. The sun's shadows use 2 splits instead of Godot's default 4, which drew everything that casts a shadow four extra times a frame (at the plot view 2.6M triangles a frame, now 1.6M; 12.3 ms a frame on a desktop test, now 5.9). On phones the 3D draws at 1.5 pixels per CSS pixel (`scaling_3d_scale`: 0.5 on a 3x screen, 0.75 on 2x, 1 on a computer) while the HUD stays sharp. Opening skips a request: `openWorld3D()` leaves the cave the app already has in `window.caveWorldBoot` (my id, the members in join order, `built`), so the game builds at once instead of asking `/api/state` again, and asks `/api/world` while it builds (opened on its own it still asks `/api/state`). `GET /api/world` runs its reads together (wrev, members, wonline, wwind, the wshot list, the heal check) and writes `wonline` after it has answered.
+
+**v1.10.** Cave World holds its frame rate (Terry: it kept dropping frames). While the 3D world is open the app underneath stops: `.w3d-on .wrap{display:none}` ends its monster animations and paints, and the 1 s board tick, the 15 s `/api/state` refresh and the 8 s home timer skip while `w3dOn()` (all on the same main thread as the game). Taps inside the game count as activity, so the app no longer falls asleep 30 s into playing (pings kept stopping, and BACK landed on the black sleep screen); closing the world wakes it and refreshes. In the game the sky is set once a minute instead of every second (setting it re-renders its reflections), a `/api/world` answer only rebuilds the plots whose cells changed (it rebuilt every plot each time anyone saved), and on the web a game that misses more than a quarter of its frames over 5 s switches to a steady 30 fps (`Engine.max_fps`), so it stops jumping between 30 and 60.
 
 **Fluff's Cloud Shield (v50).** Fluff's power is now Cloud Shield (it keeps the weather too): zaps take 20% less of a Fluff's coins at Lv1, 40% less at Lv2, and at Lv3 the first grab of each day is blocked entirely.
 

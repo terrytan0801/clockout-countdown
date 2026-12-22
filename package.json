@@ -1,6 +1,6 @@
 {
   "name": "clockout-countdown",
-  "version": "1.9.0",
+  "version": "1.10.0",
   "private": true,
   "type": "module",
   "description": "Clock-out countdown app: caves of friends, overtime, dancing monsters, zaps and chat.",
