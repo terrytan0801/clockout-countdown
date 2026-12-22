@@ -29,6 +29,7 @@ const DEMO := [{"id": "me", "name": "You", "color": "orange", "sh": 9, "sm": 0, 
 const SLOTS := [[95, 80], [68, 96], [122, 94], [285, 82], [148, 82], [312, 97], [232, 84], [257, 100], [202, 96], [42, 86]]
 const FARM_AT := Vector3(104, 0, 8)
 const LAKE_AT := Vector3(-116, 0, 14)
+const FARM_GD := preload("res://farm.gd") # v1.12: the farm's plots (farm.gd)
 const SHOTS_PER_DAY := 10
 const HOLD := 0.28        # a press longer than this is a hold (breaks blocks), shorter is a tap (places one)
 const BREAK := 0.36       # seconds of holding to break one block
@@ -148,6 +149,7 @@ var fps_slow := 0
 var fps_t := 0.0
 var hud: Control          # the HUD root, for the parts other scripts add
 var fishing               # fishing.gd (v1.11): fishing, the Bag, coins and Mr. Fishfish
+var farm                  # farm.gd (v1.12): the farm's six plots and Mr. Veggie
 
 
 func _ready() -> void:
@@ -176,6 +178,9 @@ func _ready() -> void:
 	fishing = preload("res://fishing.gd").new()
 	fishing.w = self
 	add_child(fishing)
+	farm = FARM_GD.new()
+	farm.w = self
+	add_child(farm)
 	_apply_style(style)
 	_update_sky()
 	var t := Timer.new()
@@ -213,7 +218,7 @@ func _load_cave() -> void:
 	req.request_completed.connect(func(_r: int, code: int, _h: PackedStringArray, body: PackedByteArray) -> void:
 		var d = JSON.parse_string(body.get_string_from_utf8()) if code == 200 else null
 		if d is Dictionary and d.get("cave") is Dictionary and d.cave.get("members") is Array:
-			fishing.read_state({"coins": d.me.get("coins"), "bag": d.me.get("bag"), "bagMax": d.get("bagMax"), "fishfish": d.get("fishfish")})
+			fishing.read_state({"coins": d.me.get("coins"), "bag": d.me.get("bag"), "bagMax": d.get("bagMax"), "fishfish": d.get("fishfish"), "veggie": d.get("veggie")})
 			_build_world(d.cave.members, str(d.me.id), d.cave.get("built", {}) if d.cave.get("built") is Dictionary else {})
 			_fetch_world()
 		else:
@@ -371,6 +376,7 @@ func _build_world(members: Array, me_id: String, b: Dictionary) -> void:
 	if mine >= 0:
 		_make_cannon()
 	fishing.setup()
+	farm.setup()
 	_intro()
 	if autotest:
 		_run_autotest()
@@ -938,14 +944,10 @@ func _knock_cars(at: Vector3, r: float) -> int:
 
 func _make_farm() -> void:
 	_village("farm", "FARM", FARM_AT, func(n: Node3D) -> void:
-		var crops := ["#7cc35a", "#e0b33a", "#ff8a3d", "#5aa84f"]
-		for fx in 2:
-			for fz in 2:
-				var c := Vector3(fx * 18 - 9, 0, fz * 14 - 7)
-				_box(Vector3(16, 0.15, 12), c + Vector3(0, 0.08, 0), "dirt", n)
-				var cm := _mat(crops[fx * 2 + fz], "leaf")
-				for row in 8:
-					_box(Vector3(14.5, 0.7, 0.6), c + Vector3(0, 0.45, row * 1.4 - 4.9), "white", n).material_override = cm
+		for c in FARM_GD.PLOTS: # v1.12: the cave's six plots, ridged; farm.gd grows the crops on them
+			_box(Vector3(FARM_GD.SIZE.x, 0.16, FARM_GD.SIZE.y), c + Vector3(0, 0.08, 0), "dirt", n)
+			for z in FARM_GD.ROWS:
+				_box(Vector3(FARM_GD.SIZE.x - 1.0, 0.14, 1.1), c + Vector3(0, 0.23, z), "crater", n)
 		_box(Vector3(9, 7, 8), Vector3(25, 3.5, 0), "roof", n) # barn
 		_box(Vector3(9.6, 1.2, 8.6), Vector3(25, 7.4, 0), "white", n)
 		_box(Vector3(3, 3.8, 0.3), Vector3(25, 1.9, 4.1), "white", n)
@@ -1817,6 +1819,7 @@ func _plot_center(i: int) -> Vector3:
 func _toggle_view() -> void:
 	if fishing.on:
 		fishing.close(false)
+	farm.close(false)
 	if aiming:
 		_cancel_aim()
 	overview = not overview
@@ -2030,7 +2033,7 @@ func _tap(at: Vector2) -> void:
 	if ball:
 		return
 	var hit := _pick(at)
-	if fishing.tapped(at, hit):
+	if farm.tapped(at, hit) or fishing.tapped(at, hit):
 		return
 	if hit.is_empty():
 		return
@@ -2517,6 +2520,7 @@ func _tick() -> void:
 	_update_sky()
 	ticks += 1
 	fishing.tick()
+	farm.tick()
 	if ticks % 8 == 0:
 		_fetch_world()
 	for p in plots:
@@ -2896,6 +2900,7 @@ func _run_autotest() -> void:
 	fishing.bob_land = LAKE_AT + Vector3(-6, 0.14, 7)
 	fishing._start_wait()
 	fishing._bite()
+	seed(3) # the fish's dashes are random: the same ones every run, so a lucky escape can't fail the check
 	fishing._press()
 	var steps := 0
 	while fishing.state == "reel" and steps < 3000: # chase the fish with the green band
@@ -2909,4 +2914,23 @@ func _run_autotest() -> void:
 	print("AUTOTEST fishing reel=%.1fs state=%s caught=%d sold_for=%d bag_after=%d" % [steps / 60.0, fishing.state, caught, fishing.coins - c0, fishing.bag.size()])
 	var fish_ok: bool = caught == 1 and fishing.coins > c0 and fishing.bag.is_empty() and fishing.state == "idle"
 	fishing.close(false)
-	get_tree().quit(0 if removed_total > 0 and craters.size() >= 1 and fps_ok and fish_ok else 1)
+	# the farm (v1.12), on the demo world's pretend farm: plant a radish in the empty plot, water it, let it ripen, pick it
+	# and the ripe one next to it, sell both to Mr. Veggie
+	var btn := Button.new()
+	farm.open(2)
+	var coins0: int = fishing.coins
+	farm._act("plant", {"plot": 2, "kind": "radish"}, btn)
+	var planted: bool = farm.crops[2] != null and fishing.coins == coins0 - 10
+	farm._act("water", {"plot": 2}, btn)
+	farm.demo[2].ripeAt = farm._local() - 1.0
+	farm.load_farm()
+	var ripe: bool = farm.looks[2] == "radish/ripe/0"
+	farm._act("harvest", {"plot": 2}, btn)
+	farm._act("harvest", {"plot": 3}, btn)
+	var picked: int = fishing.bag.size()
+	var c1: int = fishing.coins
+	fishing._sell(fishing.bag.map(func(f: Dictionary) -> String: return str(f.id)), null, true)
+	print("AUTOTEST farm planted=%s ripe=%s picked=%d empty_after=%s sold_for=%d bag_after=%d" % [planted, ripe, picked, farm.crops[2] == null, fishing.coins - c1, fishing.bag.size()])
+	var farm_ok: bool = planted and ripe and picked == 2 and farm.crops[2] == null and fishing.coins > c1 and fishing.bag.is_empty()
+	farm.close(false)
+	get_tree().quit(0 if removed_total > 0 and craters.size() >= 1 and fps_ok and fish_ok and farm_ok else 1)

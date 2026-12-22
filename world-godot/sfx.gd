@@ -11,7 +11,7 @@ var muted := false
 
 
 func _ready() -> void:
-	for k in ["fire", "boom", "wood", "stone", "glass", "thud", "ouch", "click", "splash", "plop", "bite", "coin", "whoosh", "reel", "lose"]:
+	for k in ["fire", "boom", "wood", "stone", "glass", "thud", "ouch", "click", "splash", "plop", "bite", "coin", "whoosh", "reel", "lose", "pour"]:
 		streams[k] = _make(k)
 	for i in 10:
 		var p := AudioStreamPlayer.new()
@@ -36,7 +36,7 @@ func play(k: String, vol_db := 0.0) -> void:
 
 func _make(k: String) -> AudioStreamWAV:
 	var dur: float = {"fire": 0.55, "boom": 1.2, "wood": 0.22, "stone": 0.3, "glass": 0.45, "thud": 0.25, "ouch": 0.3, "click": 0.05,
-		"splash": 0.6, "plop": 0.18, "bite": 0.18, "coin": 0.36, "whoosh": 0.32, "reel": 0.04, "lose": 0.55}[k]
+		"splash": 0.6, "plop": 0.18, "bite": 0.18, "coin": 0.36, "whoosh": 0.32, "reel": 0.04, "lose": 0.55, "pour": 1.0}[k]
 	var n := int(dur * RATE)
 	var data := PackedByteArray()
 	data.resize(n * 2)
@@ -90,6 +90,9 @@ func _make(k: String) -> AudioStreamWAV:
 				s = sin(TAU * 2300.0 * t) * exp(-120.0 * t) * 0.3
 			"lose": # a sad womp
 				s = sin(TAU * (330.0 - 240.0 * t) * t) * exp(-4.5 * t) * 0.5
+			"pour": # the farm (v1.12): a watering can, soft hiss with a gurgle
+				lp += (noise - lp) * 0.18
+				s = lp * (0.6 + 0.4 * sin(TAU * 7.0 * t)) * sin(PI * t) * 1.1
 		data.encode_s16(i * 2, int(clampf(s, -1.0, 1.0) * 30000.0))
 	var w := AudioStreamWAV.new()
 	w.format = AudioStreamWAV.FORMAT_16_BITS

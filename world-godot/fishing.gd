@@ -9,6 +9,7 @@ const TIERS := [["JUNK", "#9aa0a8"], ["COMMON", "#5fbf6a"], ["UNCOMMON", "#4d9be
 const DEMO_FISH := [["carp", 30, 60, 1], ["koi", 30, 70, 2], ["puffer", 15, 35, 2], ["catfish", 40, 90, 3], ["boot", 25, 30, 1], ["golden", 20, 40, 5]]
 const FISH_SHAPE := '<path d="M76 30 L96 14 L92 30 L96 46Z" fill="%s"/><ellipse cx="46" cy="30" rx="34" ry="16" fill="%s"/>'
 const COIN_SVG := '<circle cx="10" cy="10" r="9" fill="#f2c94c" stroke="#b07d12" stroke-width="2"/><path d="M6 14V6.5l4 5 4-5V14" fill="none" stroke="#8a5d00" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>'
+const STAR := '<path d="M10 1.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L10 14.9l-5.2 2.7 1-5.8L1.5 7.7l5.9-.9z" fill="#ffd34d" stroke="#8a5d00" stroke-width="1.6" stroke-linejoin="round"/>'
 const ROD := 2.8
 const TRACK_W := 600.0
 
@@ -22,6 +23,7 @@ var bag: Array = []         # fish and crops, as /api/state has them: {id, kind,
 var bag_max := 24
 var coins := 0
 var ff := {}                # Mr. Fishfish's visit: {from, until, wants, allDay}
+var veg := {}               # Mr. Veggie's (v1.12, farm.gd): the same shape
 var art = null              # pictures from the app: {fish: {kind: [name, a, legend, svg]}, ff, crops: {kind: [name, svg]}}
 var texs := {}
 var refreshing := false
@@ -98,6 +100,7 @@ var bag_title: Label
 var bag_note: Label
 var bag_rows: VBoxContainer
 var sell_all: Button
+var sell_crops: Button
 
 
 func _ready() -> void:
@@ -140,6 +143,8 @@ func read_state(b: Dictionary) -> void:
 		bag_max = int(b.bagMax)
 	if b.get("fishfish") is Dictionary:
 		ff = b.fishfish
+	if b.get("veggie") is Dictionary:
+		veg = b.veggie
 	_counts()
 
 
@@ -147,6 +152,7 @@ func read_state(b: Dictionary) -> void:
 func setup() -> void:
 	if w.api_tok == "": # the demo world: he's always about
 		ff = {"from": 0.0, "until": 9.0e15, "wants": "koi", "allDay": true}
+		veg = {"from": 0.0, "until": 9.0e15, "wants": "tomato", "allDay": true}
 		coins = 120
 	if ffn == null:
 		_make_ff()
@@ -159,7 +165,7 @@ func setup() -> void:
 func tick() -> void:
 	if ffn:
 		ffn.visible = _ff_here()
-	if w.api_tok != "" and _ff_stale() and _now() - refreshed_at > 60000.0:
+	if w.api_tok != "" and (_ff_stale() or _veg_stale()) and _now() - refreshed_at > 60000.0:
 		_refresh_state(_render_bag)
 
 
@@ -175,6 +181,14 @@ func _ff_stale() -> bool:
 	return ff.is_empty() or _now() >= float(ff.until)
 
 
+func _veg_here() -> bool:
+	return veg.has("from") and _now() >= float(veg.from) and _now() < float(veg.until)
+
+
+func _veg_stale() -> bool:
+	return veg.is_empty() or _now() >= float(veg.until)
+
+
 func _refresh_state(done := Callable()) -> void:
 	if refreshing or w.api_tok == "":
 		return
@@ -183,7 +197,7 @@ func _refresh_state(done := Callable()) -> void:
 	w._api(HTTPClient.METHOD_GET, "state", null, func(code: int, d: Variant) -> void:
 		refreshing = false
 		if code == 200 and d is Dictionary and d.get("me") is Dictionary:
-			read_state({"coins": d.me.get("coins"), "bag": d.me.get("bag"), "bagMax": d.get("bagMax"), "fishfish": d.get("fishfish")})
+			read_state({"coins": d.me.get("coins"), "bag": d.me.get("bag"), "bagMax": d.get("bagMax"), "fishfish": d.get("fishfish"), "veggie": d.get("veggie")})
 			if done.is_valid():
 				done.call())
 
@@ -202,7 +216,7 @@ func _call(path: String, body: Dictionary, done: Callable) -> void:
 				done.call(200, {"kept": true, "fish": {"id": str(Time.get_ticks_usec()), "kind": fish.kind, "size": fish.size, "worth": 6 + int(fish.hard) * 14}})
 			else:
 				done.call(200, {"kept": false})
-		"fish/sell":
+		"fish/sell", "farm/sell":
 			var won := 0
 			for f in bag:
 				if str(f.id) in body.ids:
@@ -287,6 +301,7 @@ func open(sp: String) -> void:
 		close(false)
 	if w.aiming:
 		w._cancel_aim()
+	w.farm.close(false) # e.g. GO FISHING from the Bag over a farm card
 	spot = sp
 	on = true
 	w.overview = false # tapped from the MAP view: the way back is my plot
@@ -1015,6 +1030,34 @@ func _ff_line() -> String:
 	return "Mr. Fishfish is next at the Lake at %s%s (12-2 pm and 7-10 pm every day)." % [_clock(float(ff.from)), " tomorrow" if _sgday(float(ff.from)) != _sgday(_now()) else ""]
 
 
+func _veg_line() -> String:
+	var want := _fname(str(veg.get("wants", ""))).to_lower()
+	if _veg_here():
+		return ("Mr. Veggie is in the farm yard all day. Today he pays double for %s." % want) if veg.get("allDay", false) else ("Mr. Veggie is in the farm yard until %s. Today he pays double for %s." % [_clock(float(veg.until)), want])
+	if veg.has("from"):
+		return "Mr. Veggie buys crops. He's next in the farm yard at %s%s (8-10 am and 5-7 pm every day)." % [_clock(float(veg.from)), " tomorrow" if _sgday(float(veg.from)) != _sgday(_now()) else ""]
+	return "Mr. Veggie buys crops in the farm yard."
+
+
+## Stars for how good a crop came out (the app shows "★", which the game font doesn't have).
+func _stars(n: int, px: int) -> HBoxContainer:
+	var row := HBoxContainer.new()
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_theme_constant_override("separation", 2)
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	if not texs.has("_star"):
+		texs["_star"] = _svg(STAR, 20, 20, 4.0)
+	for i in n:
+		var t := TextureRect.new()
+		t.texture = texs["_star"]
+		t.custom_minimum_size = Vector2(px, px)
+		t.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		t.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		t.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		row.add_child(t)
+	return row
+
+
 func open_bag() -> void:
 	if bag_panel == null:
 		_make_bag()
@@ -1023,7 +1066,7 @@ func open_bag() -> void:
 	if on:
 		card.visible = false
 	_render_bag()
-	if w.api_tok != "" and _ff_stale():
+	if w.api_tok != "" and (_ff_stale() or _veg_stale()):
 		_refresh_state(_render_bag)
 	w.sfx.play("click")
 
@@ -1041,12 +1084,15 @@ func _render_bag() -> void:
 	if bag_panel == null or not bag_panel.visible:
 		return
 	var here := _ff_here()
+	var vh := _veg_here()
+	var crops := bag.filter(func(f: Dictionary) -> bool: return f.get("crop", false))
+	var farm_on: bool = w.built.has("farm") or not crops.is_empty()
 	bag_title.text = "BAG · %d/%d" % [bag.size(), bag_max]
-	bag_note.text = _ff_line()
+	bag_note.text = _ff_line() + ("\n" + _veg_line() if farm_on else "")
 	for c in bag_rows.get_children():
 		c.queue_free()
 	if bag.is_empty():
-		bag_rows.add_child(w._text("No fish yet. Tap the Lake to fish.", 24))
+		bag_rows.add_child(w._text("Nothing yet. Fish at the Lake, or grow crops on the farm." if farm_on else "No fish yet. Tap the Lake to fish.", 24))
 		var go: Button = w._btn("GO FISHING", Color("#7ee0a1"), 24)
 		go.custom_minimum_size = Vector2(0, 76)
 		go.pressed.connect(func() -> void:
@@ -1056,7 +1102,7 @@ func _render_bag() -> void:
 	var sorted := bag.duplicate()
 	sorted.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a.get("worth", 0)) > float(b.get("worth", 0)))
 	for f in sorted:
-		bag_rows.add_child(_row(f, here))
+		bag_rows.add_child(_row(f, vh if f.get("crop", false) else here))
 	var plain := _plain_ids()
 	var fishes := bag.filter(func(f: Dictionary) -> bool: return not f.get("crop", false))
 	var sum := 0
@@ -1066,6 +1112,12 @@ func _render_bag() -> void:
 	sell_all.visible = here and plain.size() > 1
 	sell_all.disabled = false
 	sell_all.text = "SELL ALL %d%s FISH FOR %d COINS" % [plain.size(), " (NOT THE LEGENDARY)" if plain.size() < fishes.size() else "", sum]
+	var csum := 0
+	for f in crops:
+		csum += int(f.get("worth", 0))
+	sell_crops.visible = vh and crops.size() > 1
+	sell_crops.disabled = false
+	sell_crops.text = "SELL ALL %d CROPS FOR %d COINS" % [crops.size(), csum]
 
 
 func _row(f: Dictionary, here: bool) -> Control:
@@ -1083,26 +1135,33 @@ func _row(f: Dictionary, here: bool) -> Control:
 	var crop: bool = f.get("crop", false)
 	var nm: Label = w._text(_fname(str(f.kind)), 26, Color("#ffd34d") if _legend(str(f.kind)) else Color.WHITE)
 	nm.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-	col.add_child(nm)
-	var det := ("Quality %d · %d coins" % [int(f.size), int(f.get("worth", 0))]) if crop else (("" if str(f.kind) == "boot" else "%d cm · " % int(f.size)) + "%d coins" % int(f.get("worth", 0)))
+	if crop: # its stars beside the name
+		var top := HBoxContainer.new()
+		top.add_theme_constant_override("separation", 8)
+		top.add_child(nm)
+		top.add_child(_stars(int(f.size), 24))
+		col.add_child(top)
+	else:
+		col.add_child(nm)
+	var det := ("%d coins" % int(f.get("worth", 0))) if crop else (("" if str(f.kind) == "boot" else "%d cm · " % int(f.size)) + "%d coins" % int(f.get("worth", 0)))
 	var dl: Label = w._text(det, 20, Color("#cfeefb"))
 	dl.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	col.add_child(dl)
 	r.add_child(col)
-	if here and not crop:
+	if here: # here: whoever buys this one (Mr. Fishfish for fish, Mr. Veggie for crops) is about
 		var b: Button = w._btn("SELL +%d" % int(f.get("worth", 0)), Color("#7ee0a1"), 20)
 		b.custom_minimum_size = Vector2(150, 64)
-		b.pressed.connect(func() -> void: _sell([str(f.id)], b))
+		b.pressed.connect(func() -> void: _sell([str(f.id)], b, crop))
 		r.add_child(b)
 	return r
 
 
-func _sell(ids: Array, btn: Button) -> void:
+func _sell(ids: Array, btn: Button, crops := false) -> void:
 	if ids.is_empty():
 		return
 	if btn:
 		btn.disabled = true
-	_call("fish/sell", {"ids": ids}, func(code: int, d: Variant) -> void:
+	_call("farm/sell" if crops else "fish/sell", {"ids": ids}, func(code: int, d: Variant) -> void:
 		if code != 200 or not (d is Dictionary):
 			if btn and is_instance_valid(btn):
 				btn.disabled = false
@@ -1110,20 +1169,25 @@ func _sell(ids: Array, btn: Button) -> void:
 			return
 		bag = bag.filter(func(f: Dictionary) -> bool: return not (str(f.id) in ids))
 		_earn(int(d.get("won", 0)))
-		_toast("Mr. Fishfish paid %d coins for %s." % [int(d.get("won", 0)), "your fish" if int(d.get("sold", 0)) == 1 else "%d fish" % int(d.get("sold", 0))])
+		var sold := int(d.get("sold", 0))
+		if crops:
+			_toast("Mr. Veggie paid %d coins for %s." % [int(d.get("won", 0)), "your crop" if sold == 1 else "%d crops" % sold])
+		else:
+			_toast("Mr. Fishfish paid %d coins for %s." % [int(d.get("won", 0)), "your fish" if sold == 1 else "%d fish" % sold])
 		_render_bag()
 		if on and state == "over":
 			_idle("Cast your line."))
 
 
-func _earn(n: int) -> void:
+func _earn(n: int) -> void: # n < 0: spent (seeds)
 	coins += n
 	_counts()
-	w.sfx.play("coin")
+	if n > 0:
+		w.sfx.play("coin")
 	coin_pill.pivot_offset = coin_pill.size / 2.0
-	coin_pill.scale = Vector2(1.25, 1.25)
+	coin_pill.scale = Vector2(1.25, 1.25) if n > 0 else Vector2(0.85, 0.85)
 	create_tween().tween_property(coin_pill, "scale", Vector2.ONE, 0.3).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
-	var plus: Label = w._text("+%d" % n, 30, Color("#ffd34d"))
+	var plus: Label = w._text("%+d" % n, 30, Color("#ffd34d") if n > 0 else Color("#ff9a8a"))
 	plus.position = coin_pill.position + Vector2(coin_pill.size.x + 8, 4)
 	w.hud.add_child(plus)
 	var tw := create_tween().set_parallel()
@@ -1321,4 +1385,8 @@ func _make_bag() -> void:
 	sell_all.custom_minimum_size = Vector2(0, 80)
 	sell_all.pressed.connect(func() -> void: _sell(_plain_ids(), sell_all))
 	v.add_child(sell_all)
+	sell_crops = w._btn("SELL ALL CROPS", Color("#c5f27a"), 22)
+	sell_crops.custom_minimum_size = Vector2(0, 80)
+	sell_crops.pressed.connect(func() -> void: _sell(bag.filter(func(f: Dictionary) -> bool: return f.get("crop", false)).map(func(f: Dictionary) -> String: return str(f.id)), sell_crops, true))
+	v.add_child(sell_crops)
 	bag_panel.visible = false
