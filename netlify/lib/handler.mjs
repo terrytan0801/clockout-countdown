@@ -752,7 +752,22 @@ export function makeApp({ store, webpush, now = () => Date.now(), adminKey = nul
   async function state(me) {
     const t = now();
     const day = sgDay(t);
-    const [lvRec, w, paid, wver, bag, leaveLeftNow] = await Promise.all([getJSON(`lvl/${me.id}`), wallet(me.id), paidToday(me.id, day), getJSON(`wv/${me.id}`), bagOf(me.id), leaveLeft(me, day)]);
+    // v1.8: the player's own reads and the cave's reads start together (they used to run one after the other).
+    const mineP = Promise.all([getJSON(`lvl/${me.id}`), wallet(me.id), paidToday(me.id, day), getJSON(`wv/${me.id}`), bagOf(me.id), leaveLeft(me, day)]);
+    const cid = me.cave, ring = cid ? ringOf(cid, day, t) : null;
+    const P = cid && {
+      cave: getJSON(`cave/${cid}`), ver: getJSON(`ver/${cid}`), members: caveMembers(cid), leave: keys(`dayoff/${day}/`),
+      latest: chatLatest(cid), clips: ring ? clipsOf(cid, day) : Promise.resolve([]), built: builtOf(cid), kopi: keys(`kopi/${cid}/${day}/`),
+      pow: Promise.all([cheersToday(day), liveNotes(cid, t), keys(`roar/${day}/`).then((ks) => Promise.all(ks.map((k) => getJSON(k))))]),
+      // each member's overtime, my last zap at them and whether they get pushes, read alongside their person records
+      each: keys(`member/${cid}/`).then((ks) => Promise.all(ks.map(async (k) => {
+        const pid = k.split("/")[2];
+        const [ot, zap, reach] = await Promise.all([getJSON(`ot/${day}/${pid}`), pid === me.id ? null : getJSON(`zap/${me.id}/${pid}`), exists(`subs/${pid}`)]);
+        return [pid, { ot, zap, reach }];
+      }))).then((rows) => new Map(rows)),
+    };
+    if (P) Object.values(P).forEach((q) => q.catch(() => {}));
+    const [lvRec, w, paid, wver, bag, leaveLeftNow] = await mineP;
     const lv = levelInfo(lvRec);
     const power = POWERS[me.monster] || "jelly";
     const sameMonth = me.monsterChangedAt && monthOf(me.monsterChangedAt) === monthOf(t);
@@ -775,15 +790,7 @@ export function makeApp({ store, webpush, now = () => Date.now(), adminKey = nul
       fishfish: fishmonger(t, dev), veggie: veggieman(t, dev), bagMax: FISHING.bag,
       cave: null,
     };
-    if (!me.cave) return base;
-    // Everything that only needs the cave id starts at once; the per-member reads follow in one more round.
-    const cid = me.cave, ring = ringOf(cid, day, t);
-    const P = {
-      cave: getJSON(`cave/${cid}`), ver: getJSON(`ver/${cid}`), members: caveMembers(cid), leave: keys(`dayoff/${day}/`),
-      latest: chatLatest(cid), clips: ring ? clipsOf(cid, day) : Promise.resolve([]), built: builtOf(cid), kopi: keys(`kopi/${cid}/${day}/`),
-      pow: Promise.all([cheersToday(day), liveNotes(cid, t), keys(`roar/${day}/`).then((ks) => Promise.all(ks.map((k) => getJSON(k))))]),
-    };
-    Object.values(P).forEach((q) => q.catch(() => {}));
+    if (!P) return base;
     const [cave, ver] = await Promise.all([P.cave, P.ver]);
     if (!cave) return base;
     const [members, built] = await Promise.all([P.members, P.built]);
@@ -795,18 +802,17 @@ export function makeApp({ store, webpush, now = () => Date.now(), adminKey = nul
     const offOf = (p) => (leaveToday.has(p.id) ? { kind: "leave", name: "Day off" } : (holidayOf(regionOf(p), day) ? { kind: "holiday", name: holidayOf(regionOf(p), day) } : null));
     base.me.off = offOf(me);
     const ids = new Set(members.map((p) => p.id));
-    const [ot, zaps, reach, latest, extra, today] = await Promise.all([
-      Promise.all(members.map((p) => getJSON(`ot/${day}/${p.id}`))),
-      Promise.all(members.map((p) => (p.id === me.id ? null : getJSON(`zap/${me.id}/${p.id}`)))),
-      Promise.all(members.map((p) => exists(`subs/${p.id}`))),
+    const [each, latest, extra, today] = await Promise.all([
+      P.each,
       P.latest,
       powersState(me, lv.level, power, cave, members, ids, day, t, base.me, P.pow, isOpen(built, "weather", t)),
       P.clips,
     ]);
-    const otMap = {}, zapMap = {};
-    members.forEach((p, i) => {
-      if (ot[i]) otMap[p.id] = ot[i];
-      if (zaps[i] && t - zaps[i].at < ZAP_COOLDOWN_MS) zapMap[p.id] = zaps[i].at;
+    const otMap = {}, zapMap = {}, none = {};
+    members.forEach((p) => {
+      const { ot, zap } = each.get(p.id) || none;
+      if (ot) otMap[p.id] = ot;
+      if (zap && t - zap.at < ZAP_COOLDOWN_MS) zapMap[p.id] = zap.at;
     });
     const mine = ring && today.find((c) => c.pid === me.id && c.r === ring.r);
     base.me.clip = mine ? { at: mine.at, late: mine.late, r: mine.r } : null;
@@ -816,7 +822,7 @@ export function makeApp({ store, webpush, now = () => Date.now(), adminKey = nul
         id: cave.id, name: cave.name, owner: cave.owner, code: cave.code,
         members: members.map((p) => ({ ...publicPerson(p), level: p.level, off: offOf(p) })),
         ot: otMap, zaps: zapMap,
-        reachable: members.filter((_, i) => reach[i]).map((p) => p.id),
+        reachable: members.filter((p) => (each.get(p.id) || none).reach).map((p) => p.id),
         chatLatest: latest,
         ring: ring ? { ...ring, of: RING_COUNT } : null,
         clipsToday: today.map((c) => ({ pid: c.pid, at: c.at, late: c.late, r: c.r })),
@@ -1219,7 +1225,10 @@ export function makeApp({ store, webpush, now = () => Date.now(), adminKey = nul
       }
 
       if (route === "ping" && method === "POST") {
-        await Promise.all([stats.ping(me.id, body.open === true), touchStreak(me), settle(me)]);
+        // v1.8: the usage counter is written after the answer goes out (on Netlify); tests still wait for it
+        const bg = later(ctx, stats.ping(me.id, body.open === true));
+        await Promise.all([touchStreak(me), settle(me)]);
+        if (bg) await bg;
         return json({ ok: true });
       }
 

@@ -3,7 +3,6 @@ import { purgeCache } from "@netlify/functions";
 import webpush from "web-push";
 import { makeApp, isDevDeploy } from "../lib/handler.mjs";
 import { openStores, moveStep } from "../lib/stores.mjs";
-import { cexDb } from "../lib/cexdb.mjs";
 
 // What a warm server remembers between requests (sessions, keys), kept apart for the real site and the test site.
 const caches = { live: {}, dev: {} };
@@ -26,7 +25,8 @@ export default async (req, context) => {
     }
   }
   // Cave Exchange (v82): on the test site, and on the real one only once CEX_LIVE=1 is set (going live needs Terry's go-ahead).
-  const cex = dev || process.env.CEX_LIVE === "1" ? cexDb() : null;
+  // v1.8: the database driver loads only where the exchange runs, so the real site's cold starts stay light
+  const cex = dev || process.env.CEX_LIVE === "1" ? (await import("../lib/cexdb.mjs")).cexDb() : null;
   return makeApp({ store, webpush, adminKey: process.env.ADMIN_KEY || null, dev, cache, region: process.env.AWS_REGION || null, purge: (tags) => purgeCache({ tags }), warm, cexDb: cex }).handle(req, context);
 };
 
