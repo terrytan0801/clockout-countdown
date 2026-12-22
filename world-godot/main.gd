@@ -146,6 +146,8 @@ var fps_wait := 4.0       # frame-rate watch (v1.10): seconds to wait, then fram
 var fps_n := 0
 var fps_slow := 0
 var fps_t := 0.0
+var hud: Control          # the HUD root, for the parts other scripts add
+var fishing               # fishing.gd (v1.11): fishing, the Bag, coins and Mr. Fishfish
 
 
 func _ready() -> void:
@@ -171,6 +173,9 @@ func _ready() -> void:
 	_make_track()
 	_make_camera()
 	_make_hud()
+	fishing = preload("res://fishing.gd").new()
+	fishing.w = self
+	add_child(fishing)
 	_apply_style(style)
 	_update_sky()
 	var t := Timer.new()
@@ -199,6 +204,7 @@ func _load_cave() -> void:
 	# v1.9: the app that opened us already has the cave, so skip asking /api/state again, and fetch the plots while building
 	var boot = JSON.parse_string(str(JavaScriptBridge.eval("(()=>{try{return JSON.stringify(parent!==window&&parent.caveWorldBoot||null)}catch(e){return 'null'}})()")))
 	if boot is Dictionary and boot.get("members") is Array and boot.get("me") != null:
+		fishing.read_state(boot)
 		_fetch_world() # answered after the build below, which runs in this same frame
 		_build_world(boot.members, str(boot.me), boot.built if boot.get("built") is Dictionary else {})
 		return
@@ -207,6 +213,7 @@ func _load_cave() -> void:
 	req.request_completed.connect(func(_r: int, code: int, _h: PackedStringArray, body: PackedByteArray) -> void:
 		var d = JSON.parse_string(body.get_string_from_utf8()) if code == 200 else null
 		if d is Dictionary and d.get("cave") is Dictionary and d.cave.get("members") is Array:
+			fishing.read_state({"coins": d.me.get("coins"), "bag": d.me.get("bag"), "bagMax": d.get("bagMax"), "fishfish": d.get("fishfish")})
 			_build_world(d.cave.members, str(d.me.id), d.cave.get("built", {}) if d.cave.get("built") is Dictionary else {})
 			_fetch_world()
 		else:
@@ -363,6 +370,7 @@ func _build_world(members: Array, me_id: String, b: Dictionary) -> void:
 	_make_npcs()
 	if mine >= 0:
 		_make_cannon()
+	fishing.setup()
 	_intro()
 	if autotest:
 		_run_autotest()
@@ -403,7 +411,7 @@ func _make_mats() -> void:
 		"dirt": _mat("#7a4f2a", "dirt"), "rock": _mat("#5e4632", "stone"), "plot": _mat("#8fd27c", "grass"), "pave": _mat("#a39d92", "stone"),
 		"road": _mat("#55524e"), "path": _mat("#d6b27a", "dirt"), "tie": _mat("#6b4a2b", "wood"), "rail": _mat("#9aa3ad", "plain", 0.4),
 		"mrt": _mat("#009645", "plain", 0.5), "white": _mat("#f4f1ea"), "dark": _mat("#2f3238"),
-		"water": _mat("#3fa7d6", "plain", 0.1, 0.85), "trunk": _mat("#7a4a1f", "wood"), "cinema": _mat("#5b3a8c"),
+		"water": _mat("#2a86c8", "plain", 0.1, 0.9), "trunk": _mat("#7a4a1f", "wood"), "cinema": _mat("#5b3a8c"),
 		"travel": _mat("#0e9fb5"), "gold": _mat("#ffd34d", "plain", 0.4), "crater": _mat("#4a3018", "dirt"),
 		"pine": _mat("#2f8a3e", "leaf"), "mouth": _mat("#2a2420"), "stem": _mat("#f4ece0"), "pink": _mat("#ff7eb6"), "yellow": _mat("#ffcf4a", "brick"), "park": _mat("#5fbf5a", "grass"), "mark": _mat("#ffffff")}
 	var tones := ["#f4a261", "#8ecae6", "#e76f51", "#a98fe0", "#7fc46f", "#5fa8d3"]
@@ -947,6 +955,11 @@ func _make_farm() -> void:
 
 func _make_harbor() -> void:
 	_cyl(22, 22, 0.12, LAKE_AT + Vector3(0, 0.06, 0), "water", self, 24)
+	_box(Vector3(2.2, 0.3, 8.8), LAKE_AT + Vector3(-6, 0.45, 20.4), "wood") # v1.11: the Lake's fishing dock (fishing.gd)
+	for z in [17.0, 20.6, 24.2]:
+		for sx in [-1.0, 1.0]:
+			_box(Vector3(0.3, 1.0, 0.3), LAKE_AT + Vector3(-6 + sx * 1.0, 0.1, z), "trunk")
+	_sign("THE LAKE · TAP TO FISH", LAKE_AT + Vector3(-6, 4.2, 27))
 	_village("harbor", "HARBOR", LAKE_AT + Vector3(19, 0, 0), func(n: Node3D) -> void:
 		_box(Vector3(10, 0.4, 2.2), Vector3(-7, 0.5, 0), "wood", n) # the pier
 		for x in [-3, -7, -11]:
@@ -1012,7 +1025,7 @@ func _make_plot_ground(p: Dictionary) -> void:
 	l.position = c + Vector3(0, 14, 0)
 	add_child(l)
 	p.label = l
-	var dot := _label3d("● ONLINE", 56, Color("#6dff8a"))
+	var dot := _label3d("ONLINE", 56, Color("#6dff8a")) # no "●": the font lacks it, and the web build has no system font to fall back on
 	dot.position = c + Vector3(0, 12.6, 0)
 	dot.visible = false
 	add_child(dot)
@@ -1565,7 +1578,7 @@ func _make_npcs() -> void:
 			_npc(rng, PackedVector3Array([FARM_AT + f + Vector3(-7, 0, z), FARM_AT + f + Vector3(7, 0, z)]), false,
 				{"speed": 0.8, "hat": Color("#e9c46a"), "top": Color("#5b8bd0")})
 	if built.has("harbor"): # a fisher at the end of the pier, rod out
-		var spot := LAKE_AT + Vector3(7.8, 0.7, 0)
+		var spot := LAKE_AT + Vector3(7.8, 0.7, 0.6) # beside the end of the pier, where you stand to fish at sea
 		var n := _npc(rng, PackedVector3Array([spot]), false, {"home_face": -PI / 2, "hat": Color("#e9c46a")})
 		var rod := Node3D.new()
 		rod.position = spot
@@ -1802,6 +1815,8 @@ func _plot_center(i: int) -> Vector3:
 
 
 func _toggle_view() -> void:
+	if fishing.on:
+		fishing.close(false)
 	if aiming:
 		_cancel_aim()
 	overview = not overview
@@ -1836,6 +1851,9 @@ func _update_camera(delta: float) -> void:
 
 
 func _unhandled_input(e: InputEvent) -> void:
+	if fishing.on:
+		fishing.input(e)
+		return
 	if e is InputEventKey and aiming and not e.echo:
 		if e.keycode == KEY_SPACE:
 			_charge_start() if e.pressed else _charge_end()
@@ -2012,6 +2030,8 @@ func _tap(at: Vector2) -> void:
 	if ball:
 		return
 	var hit := _pick(at)
+	if fishing.tapped(at, hit):
+		return
 	if hit.is_empty():
 		return
 	if mine < 0 or not is_same(hit.grid, plots[mine]):
@@ -2496,6 +2516,7 @@ func _update_sky() -> void:
 func _tick() -> void:
 	_update_sky()
 	ticks += 1
+	fishing.tick()
 	if ticks % 8 == 0:
 		_fetch_world()
 	for p in plots:
@@ -2512,6 +2533,7 @@ func _make_hud() -> void:
 	root.set_anchors_preset(Control.PRESET_FULL_RECT)
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	ui.add_child(root)
+	hud = root
 	var back := _btn("2D HOME", Color("#ffd34d"), 20) # the Home tab opens this world; this goes to the old 2D home
 	_place(root, back, Control.PRESET_TOP_LEFT, Vector2(18, 18), Vector2(132, 64))
 	back.pressed.connect(_close)
@@ -2868,4 +2890,23 @@ func _run_autotest() -> void:
 	print("AUTOTEST fps cap after fast=%d after slow=%d" % [fps_fast, Engine.max_fps])
 	var fps_ok := fps_fast == 0 and Engine.max_fps == 30
 	Engine.max_fps = 0
-	get_tree().quit(0 if removed_total > 0 and craters.size() >= 1 and fps_ok else 1)
+	# fishing (v1.11), against the demo world's pretend server: wait for the bite, hook it, reel it in, sell it
+	fishing.open("pond")
+	fishing.fish = {"kind": "koi", "size": 50, "hard": 3}
+	fishing.bob_land = LAKE_AT + Vector3(-6, 0.14, 7)
+	fishing._start_wait()
+	fishing._bite()
+	fishing._press()
+	var steps := 0
+	while fishing.state == "reel" and steps < 3000: # chase the fish with the green band
+		fishing.hold = fishing.z + fishing.zw * 0.5 < fishing.pos
+		fishing._reel_step(1.0 / 60.0)
+		steps += 1
+	await get_tree().create_timer(1.0).timeout # the catch waits for its splash
+	var caught: int = fishing.bag.size()
+	var c0: int = fishing.coins
+	fishing._sell(fishing._plain_ids(), null)
+	print("AUTOTEST fishing reel=%.1fs state=%s caught=%d sold_for=%d bag_after=%d" % [steps / 60.0, fishing.state, caught, fishing.coins - c0, fishing.bag.size()])
+	var fish_ok: bool = caught == 1 and fishing.coins > c0 and fishing.bag.is_empty() and fishing.state == "idle"
+	fishing.close(false)
+	get_tree().quit(0 if removed_total > 0 and craters.size() >= 1 and fps_ok and fish_ok else 1)

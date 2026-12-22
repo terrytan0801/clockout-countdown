@@ -1655,7 +1655,7 @@ body.bnav[data-view]:not([data-view="board"]) header .htext{padding-right:104px}
     <span>Tap <b>⚡ Zap</b> on a cave-mate to buzz their phone. Once every 10 minutes per person.</span>
     <span>Twice a day, at random times, everyone's phone rings. Film 2 to 4 seconds of what you're doing; it all lands in <b>Days</b>.</span>
     </details>
-    <span>v1.10</span>
+    <span>v1.11</span>
   </div>
 </div>
 
@@ -3597,7 +3597,7 @@ $("rankBtn").addEventListener("click",openRanks);
 // v1.4: the Home tab opens it straight away; its BACK lands on the 2D home, which stays as it was
 function openWorld3D(){
   if(document.querySelector(".w3d-frame")) return;
-  window.caveWorldBoot=S&&S.me&&S.cave?{me:S.me.id,members:S.cave.members,built:S.cave.built||{}}:null; // v1.9: the game starts from this instead of asking /api/state again (shortcut: before the first fresh state it's today's cached board)
+  window.caveWorldBoot=S&&S.me&&S.cave?{me:S.me.id,members:S.cave.members,built:S.cave.built||{},coins:S.me.coins||0,bag:S.me.bag||[],bagMax:S.bagMax||24,fishfish:S.fishfish||null}:null; // v1.9: the game starts from this instead of asking /api/state again (shortcut: before the first fresh state it's today's cached board); v1.11: coins, bag and Mr. Fishfish for fishing
   const f=document.createElement("iframe");f.className="w3d-frame";f.title="Cave World, 3D first look";f.allow="autoplay";f.src="/world-godot/index.html";
   // v1.10: while it's open the app underneath stops updating (see w3dOn), and taps in the game keep the app awake
   document.body.classList.add("w3d-on");
@@ -5622,7 +5622,7 @@ $("shareVid").addEventListener("click",async()=>{
 // Each entry: version, when it went out (Singapore time), what changed, and an optional short comic.
 // Add new updates at the top. Your monster hops in the News button until the newest one has been opened.
 const NEWS=[
-  {id:"v1.6-world",v:"v1.1–1.10",at:"2026-12-22T11:30",title:"Cave World, a first look in 3D",changes:[
+  {id:"v1.11-world",v:"v1.1–1.11",at:"2026-12-22T15:30",title:"Cave World, a first look in 3D",changes:[
     "Home has a new 🌍 3D button: the whole cave as a floating block island, everyone's house on their own plot around the station, and a train going round.",
     "Tap your plot to stack wood, stone or glass. FIRE lobs a cannonball at a neighbour, and blocks fly.",
     "The sky follows Singapore time, and monsters type at their desks until they clock out. Nothing is saved yet: say what you think.",
@@ -5634,9 +5634,11 @@ const NEWS=[
     "What you build now saves, and your cave-mates see it within a few seconds. Shots don't save yet. The trees out in the countryside can be blown down too.",
     "Shots are real now: hit a cave-mate's house and the blocks come off on their screen too, with a 💥 notification. They grow back in 2 hours, and you get 10 house hits a day (the city and trees don't count).",
     "Tap to place a block, hold to break it. A green ONLINE tag shows who's here right now. Your monsters look like themselves, townsfolk walk the streets (and go flying), and there's a new loading screen.",
-    "Cave World opens sooner and runs smoother on phones, and holds a steady frame rate."],panels:[
+    "Cave World opens sooner and runs smoother on phones, and holds a steady frame rate.",
+    "Fishing is in 3D now: tap the Lake (or the harbour pier, once it's built) and your monster casts a line. Your coins and Bag sit top left, and Mr. Fishfish waits by the water to buy your catch."],panels:[
     {art:"village",title:"3D world",text:"A first look at the cave as one block island."},
-    {art:"raid",title:"Raids",text:"Hit a friend's house and the blocks fly off on their screen too."}]},
+    {art:"raid",title:"Raids",text:"Hit a friend's house and the blocks fly off on their screen too."},
+    {art:"fishing",title:"Gone fishing",text:"Tap the Lake in the 3D world and cast."}]},
   {id:"v101-playful",v:"v1.0",at:"2026-12-21T17:00",title:"A more playful look",changes:[
     "Chunky buttons that squash when you tap them, and cards with a bold outline.",
     "Friends' cards are about a third shorter, so more of the cave fits on one screen.",

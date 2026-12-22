@@ -11,7 +11,7 @@ var muted := false
 
 
 func _ready() -> void:
-	for k in ["fire", "boom", "wood", "stone", "glass", "thud", "ouch", "click"]:
+	for k in ["fire", "boom", "wood", "stone", "glass", "thud", "ouch", "click", "splash", "plop", "bite", "coin", "whoosh", "reel", "lose"]:
 		streams[k] = _make(k)
 	for i in 10:
 		var p := AudioStreamPlayer.new()
@@ -35,7 +35,8 @@ func play(k: String, vol_db := 0.0) -> void:
 
 
 func _make(k: String) -> AudioStreamWAV:
-	var dur: float = {"fire": 0.55, "boom": 1.2, "wood": 0.22, "stone": 0.3, "glass": 0.45, "thud": 0.25, "ouch": 0.3, "click": 0.05}[k]
+	var dur: float = {"fire": 0.55, "boom": 1.2, "wood": 0.22, "stone": 0.3, "glass": 0.45, "thud": 0.25, "ouch": 0.3, "click": 0.05,
+		"splash": 0.6, "plop": 0.18, "bite": 0.18, "coin": 0.36, "whoosh": 0.32, "reel": 0.04, "lose": 0.55}[k]
 	var n := int(dur * RATE)
 	var data := PackedByteArray()
 	data.resize(n * 2)
@@ -71,6 +72,24 @@ func _make(k: String) -> AudioStreamWAV:
 				s = sin(TAU * (720.0 - 900.0 * t) * t) * exp(-6.0 * t) * 0.6
 			"click":
 				s = sin(TAU * 1400.0 * t) * exp(-90.0 * t) * 0.5
+			"splash": # fishing (v1.11): a burst of water
+				lp += (noise - lp) * 0.3
+				s = (noise - lp) * 0.7 * exp(-6.0 * t) + lp * 0.9 * exp(-5.0 * t)
+			"plop": # the float lands
+				s = sin(TAU * (520.0 - 1500.0 * t) * t) * exp(-20.0 * t) * 0.6
+			"bite": # two quick blips
+				var t2 := t - 0.09 if t > 0.09 else t
+				s = sin(TAU * 960.0 * t) * exp(-40.0 * t2) * 0.45
+			"coin": # two bright rising notes
+				var t3 := t - 0.08 if t > 0.08 else t
+				s = sin(TAU * (1320.0 if t < 0.08 else 1760.0) * t) * exp(-9.0 * t3) * 0.38
+			"whoosh": # the rod swishing through the air
+				lp += (noise - lp) * (0.05 + 0.5 * t)
+				s = lp * sin(PI * t / 0.32) * 1.5
+			"reel": # a tick of the reel
+				s = sin(TAU * 2300.0 * t) * exp(-120.0 * t) * 0.3
+			"lose": # a sad womp
+				s = sin(TAU * (330.0 - 240.0 * t) * t) * exp(-4.5 * t) * 0.5
 		data.encode_s16(i * 2, int(clampf(s, -1.0, 1.0) * 30000.0))
 	var w := AudioStreamWAV.new()
 	w.format = AudioStreamWAV.FORMAT_16_BITS
