@@ -32,6 +32,10 @@
 //   raid/<to>/<ts>-<rand>       {id,by,name,color,monster,at,weapon,broken,hit,loot,shots:[{ammo,a,p,s}],scene:{to,from}}
 //                               a raid on <to>'s house (the newest 20 are kept). v91: scene is both houses as they stood
 //                               (standing blocks + monster) and s the physics step each shot left on, so it can be replayed
+//   Cave World (v1.5): the 3D world's home plots
+//   wplot/<pid>                 {cells:[[x,y,z,v]], at}  what someone has built on their 16x16 plot; v is a material, or
+//                               piece/material/turn (furniture: piece/x/turn). No record yet = the starter house the game draws
+//   wrev/<cid>                  {rv} changes whenever a plot in the cave changes, so the world can ask "still the same?"
 //   vapid                      {publicKey, privateKey}
 //   meta/v9                    marks the v8 -> v9 migration as done
 //   clip/<cid>/<day>/<slot>     video bytes (metadata: {type})          Cave Calendar; slot = <pid>.<ring 0-3>
@@ -93,6 +97,25 @@ export const SHOP = {
 };
 export const HOME_KINDS = Object.keys(SHOP);
 // How monster coins are earned and lost. Change the numbers here to rebalance.
+// v1.5: Cave World plots. The game (world-godot/main.gd) uses the same pieces and limits.
+export const WORLD = { plot: 16, maxH: 16, mats: ["wood", "stone", "brick", "glass", "white", "dark", "roof", "leaf", "gold"],
+  shapes: ["slab", "stairs", "fence", "pillar"], furniture: ["window", "door", "table", "chair", "bed", "lamp", "plant", "shelf"] };
+export function cleanPlot(cells) {
+  const W = WORLD;
+  if (!Array.isArray(cells) || cells.length > W.plot * W.plot * W.maxH) return null;
+  const seen = new Set();
+  for (const c of cells) {
+    if (!Array.isArray(c) || c.length !== 4) return null;
+    const [x, y, z, v] = c;
+    if (![x, y, z].every(Number.isInteger) || x < 0 || z < 0 || y < 0 || x >= W.plot || z >= W.plot || y >= W.maxH || typeof v !== "string") return null;
+    const p = v.split("/");
+    const ok = p.length === 1 ? W.mats.includes(v) : p.length === 3 && /^[0-3]$/.test(p[2]) &&
+      (W.shapes.includes(p[0]) ? W.mats.includes(p[1]) : W.furniture.includes(p[0]) && p[1] === "x");
+    if (!ok || seen.has(`${x},${y},${z}`)) return null;
+    seen.add(`${x},${y},${z}`);
+  }
+  return cells.map(([x, y, z, v]) => [x, y, z, v]);
+}
 export const ANNUAL_LEAVE = 10; // v81: days off a calendar year that pay x2; any more pay nothing
 export const COINS = {
   welcome: 100,          // once, so everyone can buy something on day one; since v48 also given the first time someone is zapped
@@ -975,7 +998,7 @@ export function makeApp({ store, webpush, now = () => Date.now(), adminKey = nul
       await store.delete(`cave/${cid}`);
       await Promise.all([...(await keys(`chat/${cid}/`)), ...(await keys(`ctc/${cid}/`)), ...(await keys(`react/${cid}/`)), ...(await keys(`hi/${cid}/`)), ...(await keys(`tank/${cid}/`)),
         ...(await keys(`don/${cid}/`)), ...(await keys(`built/${cid}/`)), ...(await keys(`kopi/${cid}/`)), ...(await keys(`cfund/${cid}/`)), ...(await keys(`cfunded/${cid}/`)), ...(await keys(`builtlock/${cid}/`)), ...(await keys(`plot/${cid}/`)), ...(await keys(`pw/${cid}/`)),
-        `chatlast/${cid}`, `chatre/${cid}`, `ver/${cid}`, `homerev/${cid}`].map((k) => store.delete(k)));
+        `chatlast/${cid}`, `chatre/${cid}`, `ver/${cid}`, `homerev/${cid}`, `wrev/${cid}`].map((k) => store.delete(k)));
       await dropCaveClips(cid);
       return null;
     }
@@ -1261,7 +1284,7 @@ export function makeApp({ store, webpush, now = () => Date.now(), adminKey = nul
             await stats.forget(me.id);
             await store.delete(`lvl/${me.id}`);
             await Promise.all([...(await keys(`led/${me.id}/`)), ...(await keys(`paid/${me.id}/`)), ...(await keys(`work/${me.id}/`)), ...(await keys(`bag/${me.id}/`)), `coinbase/${me.id}`, `wv/${me.id}`, `cast/${me.id}`,
-              ...(await keys(`hbroken/${me.id}/`)), ...(await keys(`inv/${me.id}/`)), ...(await keys(`raid/${me.id}/`)), `house/${me.id}`].map((k) => store.delete(k)));
+              ...(await keys(`hbroken/${me.id}/`)), ...(await keys(`inv/${me.id}/`)), ...(await keys(`raid/${me.id}/`)), `house/${me.id}`, `wplot/${me.id}`].map((k) => store.delete(k)));
             await Promise.all((await keys(`leave/${me.id}/`)).flatMap((k) => [store.delete(k), store.delete(`dayoff/${k.split("/")[2]}/${me.id}`)]));
             await Promise.all((await keys(`al/${me.id}/`)).map((k) => store.delete(k)));
             const ownsName = (await getJSON(`uname/${nameKey(me.name)}`)) === me.id;
@@ -1572,6 +1595,29 @@ export function makeApp({ store, webpush, now = () => Date.now(), adminKey = nul
           await Promise.all([store.setJSON(`built/${cid}/${kind}/${b.openAt}`, 0), bump(cid)]);
         }
         return json({ village: v, gave: give, now: t });
+      }
+
+      /* ---------- Cave World (v1.5): everyone's plot in the 3D world ---------- */
+      if (route === "world" || route === "world/plot") {
+        if (!me.cave) return json({ error: "Join a cave first." }, 409);
+        const cid = me.cave;
+        if (route === "world" && method === "GET") {
+          const seen = url.searchParams.get("rv"), wr = (await getJSON(`wrev/${cid}`))?.rv || "0";
+          if (seen && seen === wr) return json({ same: true, rv: wr });
+          const plots = await Promise.all((await caveMembers(cid)).map(async (p) => {
+            const w = await getJSON(`wplot/${p.id}`);
+            return w ? { pid: p.id, cells: w.cells, at: w.at } : null;
+          }));
+          return json({ rv: wr, plots: plots.filter(Boolean) });
+        }
+        if (route === "world/plot" && method === "POST") { // save my whole plot (free while it's a first look)
+          const cells = cleanPlot(body.cells);
+          if (!cells) return json({ error: `That doesn't fit your plot: ${WORLD.plot}x${WORLD.plot}, ${WORLD.maxH} high, known pieces only.` }, 400);
+          const t = now();
+          await Promise.all([store.setJSON(`wplot/${me.id}`, { cells, at: t }), store.setJSON(`wrev/${cid}`, { rv: rv() })]);
+          return json({ ok: true, at: t });
+        }
+        return json({ error: "Not found" }, 404);
       }
 
       /* ---------- Siege (v90): build a house, raid cave-mates' houses ---------- */

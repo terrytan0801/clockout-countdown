@@ -108,6 +108,13 @@ var cars: Array = []      # {node, kind: "ring"|"street", s, speed, lane, axis}
 var train: Array = []
 var train_t := 0.0
 var track_curve: Curve3D
+var api_tok := ""        # set when the world came from the real cave: then plots save and refresh
+var world_rv := ""
+var ticks := 0
+var fetching := false
+var saving := false
+var save_timer: Timer
+var nature := {}          # the countryside trees: a grid over the whole island, so shells knock them down
 var autotest := false
 var removed_total := 0
 
@@ -140,6 +147,10 @@ func _ready() -> void:
 	t.autostart = true
 	t.timeout.connect(_tick)
 	add_child(t)
+	save_timer = Timer.new()
+	save_timer.one_shot = true
+	save_timer.timeout.connect(_save_plot)
+	add_child(save_timer)
 	if OS.has_feature("web") and not autotest:
 		_load_cave()
 	else:
@@ -153,18 +164,75 @@ func _load_cave() -> void:
 	if tok == null or str(tok) == "":
 		_build_world(DEMO, "me", {})
 		return
+	api_tok = str(tok)
 	var req := HTTPRequest.new()
 	add_child(req)
 	req.request_completed.connect(func(_r: int, code: int, _h: PackedStringArray, body: PackedByteArray) -> void:
 		var d = JSON.parse_string(body.get_string_from_utf8()) if code == 200 else null
 		if d is Dictionary and d.get("cave") is Dictionary and d.cave.get("members") is Array:
 			_build_world(d.cave.members, str(d.me.id), d.cave.get("built", {}) if d.cave.get("built") is Dictionary else {})
+			_fetch_world()
 		else:
+			api_tok = ""
 			_build_world(DEMO, "me", {})
 		req.queue_free())
 	var origin := str(JavaScriptBridge.eval("location.origin"))
 	if req.request(origin + "/api/state", ["Authorization: Bearer " + str(tok)]) != OK:
 		_build_world(DEMO, "me", {})
+
+
+func _api(method: int, path: String, body: Variant, done: Callable) -> void:
+	var req := HTTPRequest.new()
+	add_child(req)
+	req.request_completed.connect(func(_r: int, code: int, _h: PackedStringArray, raw: PackedByteArray) -> void:
+		req.queue_free()
+		done.call(code, JSON.parse_string(raw.get_string_from_utf8()) if raw.size() > 0 else null))
+	var origin := str(JavaScriptBridge.eval("location.origin"))
+	var hdr := ["Authorization: Bearer " + api_tok, "Content-Type: application/json"]
+	if req.request(origin + "/api/" + path, hdr, method, JSON.stringify(body) if body != null else "") != OK:
+		req.queue_free()
+		done.call(0, null)
+
+
+## Everyone's saved plots (v1.5). Asked again every few seconds; "same" means nothing changed.
+func _fetch_world() -> void:
+	if api_tok == "" or fetching:
+		return
+	fetching = true
+	_api(HTTPClient.METHOD_GET, "world" + ("?rv=" + world_rv if world_rv != "" else ""), null, func(code: int, d: Variant) -> void:
+		fetching = false
+		if code != 200 or not (d is Dictionary) or d.get("same", false):
+			return
+		world_rv = str(d.get("rv", ""))
+		for w in d.get("plots", []):
+			for i in plots.size():
+				var p: Dictionary = plots[i]
+				if str(p.m.id) != str(w.pid) or (i == mine and (save_timer.time_left > 0 or saving)):
+					continue # never undo my own unsaved building
+				p.vox.clear()
+				for c in w.cells:
+					p.vox[Vector3i(int(c[0]), int(c[1]), int(c[2]))] = str(c[3])
+				if i == mine:
+					p.vox.erase(p.cannon)
+				_rebuild(p))
+
+
+func _queue_save() -> void:
+	if api_tok != "":
+		save_timer.start(1.2) # a burst of taps saves once
+
+
+func _save_plot() -> void:
+	var cells: Array = []
+	var v: Dictionary = plots[mine].vox
+	for c in v:
+		cells.append([c.x, c.y, c.z, v[c]])
+	saving = true
+	_api(HTTPClient.METHOD_POST, "world/plot", {"cells": cells}, func(code: int, d: Variant) -> void:
+		saving = false
+		if code != 200:
+			_hint(str(d.get("error", "Couldn't save. Will try again.")) if d is Dictionary else "Couldn't save. Will try again.")
+			save_timer.start(5.0))
 
 
 func _build_world(members: Array, me_id: String, b: Dictionary) -> void:
@@ -196,8 +264,13 @@ func _build_world(members: Array, me_id: String, b: Dictionary) -> void:
 		_run_autotest()
 
 
-func _grids() -> Array:
-	return plots + [city] if not city.is_empty() else plots
+func _grids() -> Array: # plots and the city first: the trees' grid covers the whole island
+	var g: Array = plots.duplicate()
+	if not city.is_empty():
+		g.append(city)
+	if not nature.is_empty():
+		g.append(nature)
+	return g
 
 
 # ---------- materials, looks and piece meshes ----------
@@ -228,13 +301,10 @@ func _make_mats() -> void:
 		"mrt": _mat("#009645", "plain", 0.5), "white": _mat("#f4f1ea"), "dark": _mat("#2f3238"),
 		"water": _mat("#3fa7d6", "plain", 0.1, 0.85), "trunk": _mat("#7a4a1f", "wood"), "cinema": _mat("#5b3a8c"),
 		"travel": _mat("#0e9fb5"), "gold": _mat("#ffd34d", "plain", 0.4), "crater": _mat("#4a3018", "dirt"),
-		"pink": _mat("#ff7eb6"), "yellow": _mat("#ffcf4a", "brick"), "park": _mat("#5fbf5a", "grass"), "mark": _mat("#ffffff")}
+		"pine": _mat("#2f8a3e", "leaf"), "pink": _mat("#ff7eb6"), "yellow": _mat("#ffcf4a", "brick"), "park": _mat("#5fbf5a", "grass"), "mark": _mat("#ffffff")}
 	var tones := ["#f4a261", "#8ecae6", "#e76f51", "#a98fe0", "#7fc46f", "#5fa8d3"]
 	for i in tones.size():
 		mats["o%d" % i] = _mat(tones[i], "brick")
-	var tint := _mat("#ffffff") # MultiMeshes that colour each instance (tree leaves)
-	tint.vertex_color_use_as_albedo = true
-	mats.tint = tint
 	var glow := _mat("#fff1b8") # lamps: they light up at dusk
 	glow.emission_enabled = true
 	glow.emission = Color("#ffcf6a")
@@ -785,7 +855,7 @@ func _make_trees() -> void:
 	rng.seed = 23
 	var spots: Array = []
 	var tries := 0
-	while spots.size() < 260 and tries < 6000:
+	while spots.size() < 230 and tries < 6000:
 		tries += 1
 		var a := rng.randf() * TAU
 		var d := sqrt(rng.randf_range(pow(RING + 6, 2), pow(R - 5, 2)))
@@ -799,33 +869,21 @@ func _make_trees() -> void:
 				clear = false
 		if clear:
 			spots.append(p)
-	var trunks := MultiMesh.new()
-	trunks.transform_format = MultiMesh.TRANSFORM_3D
-	trunks.mesh = meshes.cube
-	trunks.instance_count = spots.size()
-	var leaves := MultiMesh.new()
-	leaves.transform_format = MultiMesh.TRANSFORM_3D
-	leaves.use_colors = true
-	leaves.mesh = meshes.cube
-	leaves.instance_count = spots.size() * 2
-	for i in spots.size():
-		var p: Vector3 = spots[i]
-		var h := rng.randf_range(2, 4)
-		var s := rng.randf_range(2.6, 4.2)
-		trunks.set_instance_transform(i, Transform3D(Basis().scaled(Vector3(0.8, h, 0.8)), p + Vector3(0, h / 2, 0)))
-		var green := Color("#4fae5a").lerp(Color("#2f8a3e"), rng.randf())
-		leaves.set_instance_transform(i * 2, Transform3D(Basis().scaled(Vector3(s, s * 0.8, s)), p + Vector3(0, h + s * 0.4, 0)))
-		leaves.set_instance_color(i * 2, green)
-		leaves.set_instance_transform(i * 2 + 1, Transform3D(Basis().scaled(Vector3(s * 0.6, s * 0.5, s * 0.6)), p + Vector3(0, h + s * 0.95, 0)))
-		leaves.set_instance_color(i * 2 + 1, green.lightened(0.15))
-	var a1 := MultiMeshInstance3D.new()
-	a1.multimesh = trunks
-	a1.material_override = mats.trunk
-	add_child(a1)
-	var a2 := MultiMeshInstance3D.new()
-	a2.multimesh = leaves
-	a2.material_override = mats.tint
-	add_child(a2)
+	nature = {"m": {"name": "the trees", "id": ""}, "origin": Vector3(-R, 0, -R), "size": int(R * 2), "vox": {}, "mm": {}}
+	for p in spots: # trunk, a leafy crown, a tuft on top; some big, some small
+		var o := Vector3i(floori(p.x + R), 0, floori(p.z + R))
+		var h := rng.randi_range(2, 4)
+		var cr := 2 if rng.randf() < 0.35 else 1
+		var leaf := "leaf" if rng.randf() < 0.6 else "pine"
+		for y in h:
+			nature.vox[o + Vector3i(0, y, 0)] = "trunk"
+		for dx in range(-cr, cr + 1):
+			for dz in range(-cr, cr + 1):
+				for dy in cr + 1:
+					if absi(dx) + absi(dz) <= cr * 2 - dy:
+						nature.vox[o + Vector3i(dx, h + dy, dz)] = leaf
+		nature.vox[o + Vector3i(0, h + cr + 1, 0)] = leaf
+	_rebuild(nature)
 
 
 # ---------- plots and houses ----------
@@ -1304,6 +1362,7 @@ func _place_block(p: Dictionary, c: Vector3i) -> void:
 	tw.tween_callback(func() -> void:
 		_rebuild(p)
 		pop.queue_free())
+	_queue_save()
 	var m := bmat if shaped else "wood"
 	sfx.play("stone" if m in ["stone", "brick", "dark"] else ("glass" if m == "glass" else "wood"), -6.0)
 
@@ -1314,6 +1373,7 @@ func _remove_block(p: Dictionary, c: Vector3i) -> void:
 	_debris(_cell_pos(p, c), pr[1] if mats.has(pr[1]) else "wood", Vector3.UP * 3)
 	_settle(p)
 	_rebuild(p)
+	_queue_save()
 	sfx.play("click")
 
 
@@ -1533,7 +1593,7 @@ func _explode(at: Vector3) -> void:
 	_puff(at, Color(0.35, 0.33, 0.32, 0.9), 30, 6.0)
 	_flash(at)
 	if removed > 0:
-		_hint("BOOM! %d blocks off %s." % [removed, hurt if hurt == "the city" else hurt + "'s house"])
+		_hint("BOOM! %d blocks off %s." % [removed, hurt if hurt.begins_with("the ") else hurt + "'s house"])
 	elif flipped > 0:
 		_hint("BOOM! A car goes flying.")
 	else:
@@ -1721,6 +1781,9 @@ func _update_sky() -> void:
 
 func _tick() -> void:
 	_update_sky()
+	ticks += 1
+	if ticks % 8 == 0:
+		_fetch_world()
 	for p in plots:
 		if _is_working(p.m) != p.get("working", false):
 			_place_monster(p)
@@ -1739,7 +1802,7 @@ func _make_hud() -> void:
 	_place(root, back, Control.PRESET_TOP_LEFT, Vector2(18, 18), Vector2(132, 64))
 	back.pressed.connect(_close)
 	_place(root, _text("CAVE WORLD · FIRST LOOK", 30), Control.PRESET_CENTER_TOP, Vector2(-220, 16), Vector2(440, 40))
-	_place(root, _text("NOTHING IS SAVED YET", 20, Color("#ffd34d")), Control.PRESET_CENTER_TOP, Vector2(-220, 52), Vector2(440, 30))
+	_place(root, _text("BUILDING SAVES · SHOTS DON'T YET", 20, Color("#ffd34d")), Control.PRESET_CENTER_TOP, Vector2(-220, 52), Vector2(440, 30))
 	view_btn = _btn("MAP", Color("#cfeefb"), 24)
 	_place(root, view_btn, Control.PRESET_TOP_RIGHT, Vector2(-158, 18), Vector2(140, 64))
 	view_btn.pressed.connect(_toggle_view)
@@ -1995,8 +2058,13 @@ func _run_autotest() -> void:
 	var next: Dictionary = plots[(mine + 1) % plots.size()]
 	var ground := cannon.position + Vector3(0, 0, -30 if cannon.position.z > 0 else 30).rotated(Vector3.UP, 0.6)
 	var any: Vector3i = city.vox.keys()[city.vox.size() / 2]
+	var tree := Vector3.ZERO # the nearest trunk
+	for c in nature.vox:
+		var wp := _cell_pos(nature, c)
+		if c.y == 0 and nature.vox[c] == "trunk" and (tree == Vector3.ZERO or wp.distance_to(cannon.position) < tree.distance_to(cannon.position)):
+			tree = wp
 	for sh in [["house", next, _plot_center((mine + 1) % plots.size()) - Vector3(0, 1.5, 0)],
-			["city", city, _cell_pos(city, Vector3i(any.x, 0, any.z))], ["grass", null, Vector3(ground.x, 0, ground.z)]]:
+			["city", city, _cell_pos(city, Vector3i(any.x, 0, any.z))], ["tree", nature, tree + Vector3(0, 1, 0)], ["grass", null, Vector3(ground.x, 0, ground.z)]]:
 		_fire_pressed()
 		wind = Vector3.ZERO
 		var before: int = sh[1].vox.size() if sh[1] != null else 0
