@@ -38,7 +38,7 @@ func _steps() -> Array: # each "go" aims a little in front of the place, so it s
 	if w.mine >= 0:
 		s.append({"t": "YOUR PLOT", "b": "Tap your plot to put a block down, and hold to break one. Pick the piece and its colour here.",
 			"go": [w._plot_center(w.mine), 36.0, 40.0], "ring": [w.piece_btn, w.mat_btn]})
-		s.append({"t": "FIRE!", "b": "Press FIRE and drag to aim. Hold HOLD FIRE, then let go. What you knock down, your cave-mates see too.",
+		s.append({"t": "FIRE!", "b": "Press FIRE, pick a weapon and drag to aim. Hold HOLD FIRE, then let go. Hit a building low and the top comes down.",
 			"go": [w.cannon.position + Vector3(0, 3, 0), 16.0, 16.0, rad_to_deg(w.c_yaw)], "ring": [w.fire_btn]})
 	s.append({"t": "THE LAKE", "b": "Tap the water to go fishing. When Mr. Fishfish is here, he buys your catch.",
 		"go": [w.LAKE_AT + Vector3(-6, 0, 26), 44.0, 54.0, 0.0]})

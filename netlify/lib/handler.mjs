@@ -107,50 +107,140 @@ export const WORLD = { plot: 16, maxH: 16, mats: ["wood", "stone", "brick", "gla
   shapes: ["slab", "stairs", "fence", "pillar"], furniture: ["window", "door", "table", "chair", "bed", "lamp", "plant", "shelf"],
   // v1.6 raids: the server flies every shell itself with these numbers (main.gd has the same ones)
   slots: [[95, 80], [68, 96], [122, 94], [285, 82], [148, 82], [312, 97], [232, 84], [257, 100], [202, 96], [42, 86]],
-  grav: 18, vmin: 12, vmax: 58, dt: 1 / 60, maxSteps: 720, blast: 2.6, island: 150, maxWind: 5,
+  grav: 18, dt: 1 / 60, maxSteps: 720, island: 150, maxWind: 5,
+  // v1.14: what the cannon fires (weapons.gd has the same table). vmin/vmax: speed at no and full power; blast: how far it breaks blocks
+  weapons: {
+    shell: { vmin: 12, vmax: 58, blast: 2.6 },
+    bomb: { vmin: 10, vmax: 44, blast: 3.8 },                     // heavy: a short throw and a big hole
+    cluster: { vmin: 12, vmax: 58, blast: 2.6, split: 1.8 },      // opens at the top of its arc into five bomblets, each with a blast of split
+    rocket: { vmin: 46, vmax: 46, blast: 2.3, burn: [0.4, 1.8] }, // flies straight while its motor burns: seconds at no power, and more at full
+    fire: { vmin: 12, vmax: 50, blast: 1.3, fire: [2, 3] },       // lights what burns this near, then it spreads this many blocks
+    zap: { vmin: 12, vmax: 58, blast: 1.5 },                      // lightning: every block above and below where it lands
+  },
+  spread: [[0, 0], [3, 0], [-3, 0], [0, 3], [0, -3]], // the bomblets' extra speed, forward and to the right
+  burns: ["wood", "leaf", "roof", "x"], // x: furniture
+  span: 3, load: 40, // v1.14: how far blocks reach out sideways, and how much a support carries, once a blast has weakened a house
   heal: 2 * 3600 * 1000, shotsPerDay: 10, onlineMs: 25000 };
 const roundGd = (v) => Math.sign(v) * Math.round(Math.abs(v)); // Godot's roundf: halves away from zero
 export const plotOrigin = (i) => {
   const [deg, d] = WORLD.slots[i], a = (deg * Math.PI) / 180;
   return [roundGd(Math.cos(a) * d - WORLD.plot / 2), roundGd(Math.sin(a) * d - WORLD.plot / 2)];
 };
-/** Flies one shell. plots: [{origin:[x,z], cells:Set("x,y,z")}]; from is plot <from>'s cannon. Returns the step it burst
- *  on (or stepCap if that comes first) and where, or null if it left the island. */
-export function flyShell(plots, from, { yaw, elev, power }, wind, stepCap = WORLD.maxSteps) {
-  const W = WORLD, e = (elev * Math.PI) / 180, [ox, oz] = plotOrigin(from);
+/** Flies one shot. plots: [{origin:[x,z], cells:Set("x,y,z")}]; from is plot <from>'s cannon. Calls land(at, blast) wherever
+ *  the shell or a bomblet bursts, before the others fly on. Returns those bursts, [{step, at}]; none if it left the island.
+ *  caps: the steps the game saw them burst on. Those come first, since only the game knows the city and the trees. */
+export function flyShell(plots, from, { yaw, elev, power, weapon = "shell" }, wind, caps = [], land = () => {}) {
+  const W = WORLD, w = W.weapons[weapon], e = (elev * Math.PI) / 180, [ox, oz] = plotOrigin(from), bursts = [];
   const dir = [-Math.sin(yaw) * Math.cos(e), Math.sin(e), -Math.cos(yaw) * Math.cos(e)];
-  const sp = W.vmin + (W.vmax - W.vmin) * power;
-  let p = [ox + 2.5 + dir[0] * 1.9, 1 + dir[1] * 1.9, oz + 14.5 + dir[2] * 1.9], v = dir.map((c) => c * sp);
-  for (let step = 1; step <= Math.min(stepCap, W.maxSteps); step++) {
-    v = [v[0] + wind.x * W.dt, v[1] - W.grav * W.dt, v[2] + wind.z * W.dt];
-    const n = [p[0] + v[0] * W.dt, p[1] + v[1] * W.dt, p[2] + v[2] * W.dt];
-    const flat = Math.hypot(n[0], n[2]);
-    const hit = n[1] <= 0.3 || plots.some((pl) => pl && pl.cells.has(`${Math.floor(n[0] - pl.origin[0])},${Math.floor(n[1])},${Math.floor(n[2] - pl.origin[1])}`));
-    if (hit && flat < W.island - 0.5) return { step, at: n };
-    if (flat > W.island + 40 || n[1] < -60) return null;
-    if (step === stepCap) return { step, at: n };
-    p = n;
-  }
-  return null;
-}
-/** Blows a hole at <at>: cells within WORLD.blast go, then anything no longer joined to the ground falls. Returns the
- *  cells removed, as [x,y,z,v]. Changes plot.cells (Set) and plot.list (the [x,y,z,v] array) in place. */
-export function blastPlot(plot, at) {
-  const [ox, oz] = plot.origin, r = WORLD.blast, gone = new Set();
-  for (const [x, y, z] of plot.list) if (Math.hypot(ox + x + 0.5 - at[0], y + 0.5 - at[1], oz + z + 0.5 - at[2]) <= r) gone.add(`${x},${y},${z}`);
-  if (!gone.size) return [];
-  const left = new Set([...plot.cells].filter((k) => !gone.has(k))), held = new Set(), stack = [];
-  for (const k of left) if (k.split(",")[1] === "0") { held.add(k); stack.push(k); }
-  while (stack.length) {
-    const [x, y, z] = stack.pop().split(",").map(Number);
-    for (const [dx, dy, dz] of [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]]) {
-      const k = `${x + dx},${y + dy},${z + dz}`;
-      if (left.has(k) && !held.has(k)) { held.add(k); stack.push(k); }
+  const sp = w.vmin + (w.vmax - w.vmin) * power, burn = w.burn ? Math.round((w.burn[0] + w.burn[1] * power) / W.dt) : 0;
+  let parts = [{ p: [ox + 2.5 + dir[0] * 1.9, 1 + dir[1] * 1.9, oz + 14.5 + dir[2] * 1.9], v: dir.map((c) => c * sp), r: w.blast, cap: caps.length > 1 ? null : caps[0] }];
+  let whole = !!w.split;
+  for (let step = 1; step <= W.maxSteps && parts.length; step++) {
+    parts = parts.filter((b) => {
+      b.v = [b.v[0] + wind.x * W.dt, b.v[1] - (step > burn ? W.grav * W.dt : 0), b.v[2] + wind.z * W.dt];
+      const n = [b.p[0] + b.v[0] * W.dt, b.p[1] + b.v[1] * W.dt, b.p[2] + b.v[2] * W.dt], flat = Math.hypot(n[0], n[2]);
+      const hit = n[1] <= 0.3 || plots.some((pl) => pl && pl.cells.has(`${Math.floor(n[0] - pl.origin[0])},${Math.floor(n[1])},${Math.floor(n[2] - pl.origin[1])}`));
+      if (!hit || flat >= W.island - 0.5) {
+        if (flat > W.island + 40 || n[1] < -60) return false;
+        if (step !== b.cap) { b.p = n; return true; }
+      }
+      bursts.push({ step, at: n });
+      land(n, b.r);
+      return false;
+    });
+    if (whole && parts.length && parts[0].v[1] <= 0) { // the top of the arc
+      whole = false;
+      const { p, v } = parts[0], fx = -Math.sin(yaw), fz = -Math.cos(yaw);
+      parts = W.spread.map(([fwd, right], i) => ({ p, v: [v[0] + fx * fwd - fz * right, v[1], v[2] + fz * fwd + fx * right], r: w.split, cap: caps[i] }));
     }
   }
-  const removed = plot.list.filter(([x, y, z]) => !held.has(`${x},${y},${z}`));
-  plot.list = plot.list.filter(([x, y, z]) => held.has(`${x},${y},${z}`));
-  plot.cells = held;
+  return bursts;
+}
+// v1.14: a plot's cells as single numbers, in an 18x18x18 box, so that a neighbour is always one addition away
+const SZ = WORLD.plot + 2, SY = SZ * SZ, SIDES = [1, -1, SZ, -SZ];
+const NEAR = [SY, -SY, ...SIDES, ...SIDES.map((s) => s + SY), ...SIDES.map((s) => s - SY)]; // what holds on to a cell: its faces, and the edges stair-steps share
+const cellNo = ([x, y, z]) => x + 1 + (z + 1) * SZ + (y + 1) * SY;
+const xOf = (k) => k % SZ, zOf = (k) => Math.floor(k / SZ) % SZ, yOf = (k) => Math.floor(k / SY) - 1;
+const joined = (seeds, ok) => { const all = new Set(seeds); for (const k of all) for (const d of NEAR) if (ok(k + d)) all.add(k + d); return all; };
+// does cell k stand on the ground, on the block under it, or like a stair-step on the edge of a block with nothing else on top?
+const stands = (k, cells) => yOf(k) === 0 || cells.has(k - SY) || SIDES.some((s) => cells.has(k - SY + s) && !cells.has(k + s));
+/** How many blocks out from firm footing each cell hangs: standing right on another costs nothing, any other hold costs 1. */
+function reach(cells) {
+  const far = new Map();
+  let ring = [...cells].filter((k) => yOf(k) === 0);
+  for (let d = 0; ring.length; d++) {
+    ring = ring.filter((k) => !far.has(k) && far.set(k, d));
+    for (const k of ring) if (cells.has(k + SY) && !far.has(k + SY)) { far.set(k + SY, d); ring.push(k + SY); }
+    ring = ring.flatMap((k) => NEAR.map((s) => k + s).filter((n) => cells.has(n) && !far.has(n)));
+  }
+  return far;
+}
+/** The weight on the hardest-pressed block that <part> (everything above level y) stands on: more when it stands off-centre. */
+function strain(part, y, left) {
+  const feet = part.filter((k) => yOf(k) === y && stands(k, left));
+  if (!feet.length) return Infinity;
+  const mean = (list, f) => list.reduce((s, k) => s + f(k), 0) / list.length;
+  let lean = 1;
+  for (const axis of [xOf, zOf]) {
+    const mid = mean(feet, axis), off = mean(part, axis) - mid, side = Math.sign(off);
+    lean += (Math.abs(off) * (Math.max(...feet.map((k) => (axis(k) - mid) * side)) + 0.5)) / (mean(feet, (k) => (axis(k) - mid) ** 2) + 1 / 12);
+  }
+  return (part.length / feet.length) * lean;
+}
+/** From the bottom up: the first level that lost supports where what's above is now too much for the ones left. Returns all that's above. */
+function overloaded(left, lost, was) {
+  const cuts = new Map(), add = (y, k) => { if (left.has(k)) (cuts.get(y) || cuts.set(y, []).get(y)).push(k); };
+  for (const k of lost) {
+    const y = yOf(k);
+    add(y + 1, k + SY);
+    if (!was.has(k + SY)) for (const s of SIDES) add(y + 1, k + SY + s);
+    if (stands(k, was)) for (const d of NEAR) if (yOf(k + d) >= y) add(y, k + d);
+  }
+  for (const y of [...cuts.keys()].sort((a, b) => a - b)) {
+    const seen = new Set(), drop = [];
+    for (const k of cuts.get(y)) {
+      if (seen.has(k)) continue;
+      const part = [...joined([k], (n) => left.has(n) && yOf(n) >= y)];
+      part.forEach((n) => seen.add(n));
+      if (strain(part, y, left) > WORLD.load) drop.push(...part);
+    }
+    if (drop.length) return drop;
+  }
+  return [];
+}
+/** What comes down after a blast takes <gone> out of <cells> (Sets of cell numbers): blocks left hanging in the air or reaching out
+ *  too far, then whatever the remaining supports can't carry. Only the building that was hit is looked at, and nothing falls that the
+ *  blast didn't weaken. weapons.gd has the same rules. */
+function collapse(cells, gone) {
+  const left = joined(gone, (k) => cells.has(k)), was = reach(left), lost = [...gone], fell = [];
+  gone.forEach((k) => left.delete(k));
+  for (;;) {
+    const now = reach(left);
+    let drop = [...left].filter((k) => !now.has(k) || (now.get(k) > WORLD.span && now.get(k) > was.get(k)));
+    if (!drop.length) drop = overloaded(left, lost, was);
+    if (!drop.length) return fell;
+    for (const k of drop) { left.delete(k); lost.push(k); fell.push(k); }
+  }
+}
+/** A <weapon> bursts at <at> with a blast of r: some cells go, and what they held up falls. Returns the cells removed, as
+ *  [x,y,z,v]. Changes plot.cells (Set) and plot.list (the [x,y,z,v] array) in place. */
+export function blastPlot(plot, at, weapon = "shell", r = WORLD.weapons[weapon].blast) {
+  const [ox, oz] = plot.origin, { fire } = WORLD.weapons[weapon], cells = new Set(plot.list.map(cellNo));
+  const within = (m) => new Set(plot.list.filter(([x, y, z]) => Math.hypot(ox + x + 0.5 - at[0], weapon === "zap" ? 0 : y + 0.5 - at[1], oz + z + 0.5 - at[2]) <= m).map(cellNo));
+  const gone = within(r);
+  if (fire) {
+    const burns = new Set(plot.list.filter(([, , , v]) => WORLD.burns.includes(v.split("/")[1] || v)).map(cellNo));
+    let lit = [...within(fire[0])].filter((k) => burns.has(k));
+    for (let d = 0; d <= fire[1]; d++) {
+      lit.forEach((k) => gone.add(k));
+      lit = lit.flatMap((k) => NEAR.map((s) => k + s).filter((n) => burns.has(n) && !gone.has(n)));
+    }
+  }
+  if (!gone.size) return [];
+  collapse(cells, gone).forEach((k) => gone.add(k));
+  const removed = plot.list.filter((c) => gone.has(cellNo(c)));
+  plot.list = plot.list.filter((c) => !gone.has(cellNo(c)));
+  plot.cells = new Set(plot.list.map(([x, y, z]) => `${x},${y},${z}`));
   return removed;
 }
 const newWind = () => { const a = Math.random() * 2 * Math.PI, m = Math.round(Math.random() * WORLD.maxWind * 10) / 10; return { x: Math.round(Math.cos(a) * m * 100) / 100, z: Math.round(Math.sin(a) * m * 100) / 100 }; };
@@ -1702,24 +1792,21 @@ export function makeApp({ store, webpush, now = () => Date.now(), adminKey = nul
           return json({ rv: wr2, plots: plots.filter(Boolean), ...extra });
         }
         if (route === "world/shoot" && method === "POST") { // v1.6: the server flies the shell and decides what breaks
-          const yaw = Number(body.yaw), elev = Number(body.elev), power = Number(body.power), cap = Number.isInteger(body.step) ? body.step : WORLD.maxSteps;
-          if (!Number.isFinite(yaw) || !(elev >= 5 && elev <= 80) || !(power >= 0 && power <= 1) || !(cap >= 1)) return json({ error: "That shot doesn't make sense." }, 400);
+          const yaw = Number(body.yaw), elev = Number(body.elev), power = Number(body.power), weapon = body.weapon === undefined ? "shell" : body.weapon; // v1.14: a game opened before then sends no weapon
+          if (!Number.isFinite(yaw) || !(elev >= 5 && elev <= 80) || !(power >= 0 && power <= 1) || typeof weapon !== "string" || !Object.hasOwn(WORLD.weapons, weapon)) return json({ error: "That shot doesn't make sense." }, 400);
+          const caps = (Array.isArray(body.steps) ? body.steps : [body.step]).slice(0, WORLD.spread.length);
           const t = now(), day = sgDay(t), members = (await caveMembers(cid)).slice(0, WORLD.slots.length), from = members.findIndex((p) => p.id === me.id);
           if (from < 0) return json({ error: "You don't have a plot yet." }, 409);
           await healDue(cid, members, t);
           const [wind, shots, recs] = await Promise.all([getJSON(`wwind/${me.id}`, { x: 0, z: 0 }), keys(`wshot/${me.id}/${day}/`), Promise.all(members.map((p) => getJSON(`wplot/${p.id}`)))]);
           const plots = recs.map((w, i) => w ? { origin: plotOrigin(i), list: w.cells, cells: new Set(w.cells.map(([x, y, z]) => `${x},${y},${z}`)) } : null);
-          const shell = flyShell(plots, from, { yaw, elev, power }, wind, cap);
           const next = newWind();
           await store.setJSON(`wwind/${me.id}`, next);
-          const hits = [], limited = shots.length >= WORLD.shotsPerDay;
-          if (shell && !limited) {
-            for (let i = 0; i < plots.length; i++) {
-              if (!plots[i] || i === from) continue; // your own shells don't break your own house
-              const removed = blastPlot(plots[i], shell.at);
-              if (removed.length) hits.push({ i, removed });
-            }
-          }
+          const limited = shots.length >= WORLD.shotsPerDay, broke = plots.map(() => []);
+          const bursts = flyShell(plots, from, { yaw, elev, power, weapon }, wind, caps, (at, r) => {
+            if (!limited) plots.forEach((pl, i) => { if (pl && i !== from) broke[i].push(...blastPlot(pl, at, weapon, r)); }); // your own shells don't break your own house
+          });
+          const hits = broke.map((removed, i) => ({ i, removed })).filter((h) => h.removed.length);
           if (hits.length) {
             const id = `${String(t).padStart(13, "0")}-${randomBytes(3).toString("hex")}`;
             await Promise.all([store.setJSON(`wrev/${cid}`, { rv: rv() }), store.setJSON(`wshot/${me.id}/${day}/${id}`, 0),
@@ -1734,7 +1821,7 @@ export function makeApp({ store, webpush, now = () => Date.now(), adminKey = nul
             const bg = later(ctx, pushes);
             if (bg) await bg;
           }
-          return json({ step: shell ? shell.step : null, at: shell ? shell.at : null, limited, wind: next,
+          return json({ step: bursts.length ? bursts[0].step : null, at: bursts.length ? bursts[0].at : null, limited, wind: next,
             shotsLeft: Math.max(0, WORLD.shotsPerDay - shots.length - (hits.length ? 1 : 0)),
             hits: hits.map(({ i, removed }) => ({ pid: members[i].id, name: members[i].name, blocks: removed.length })) });
         }

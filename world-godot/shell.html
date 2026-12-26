@@ -210,7 +210,8 @@ const engine = new Engine(GODOT_CONFIG);
   const load = document.getElementById("load"), bar = document.getElementById("bar"), fill = document.getElementById("fill"),
     pct = document.getElementById("pct"), tip = document.getElementById("tip"), notice = document.getElementById("notice");
   const TIPS = ["Tap to place a block. Hold to break it.", "Everything you build saves for your whole cave.",
-    "FIRE, then drag to aim. Hold to charge, let go to shoot.", "Mind the wind. It changes every shot.",
+    "FIRE, then drag to aim. Hold to charge, let go to shoot.", "Six weapons in the rack. Tap one to load it.", "Hit a building low and the top comes down.",
+    "Mind the wind. It changes every shot.",
     "Blasted houses grow back in 2 hours.", "10 house hits a day. The city and the trees are free.",
     "A green ONLINE tag means that friend is here right now.", "Knock someone over and they get back up. Probably.",
     "The sky follows Singapore time."];
@@ -227,6 +228,14 @@ const engine = new Engine(GODOT_CONFIG);
   }
   const missing = Engine.getMissingFeatures({ threads: false });
   if (missing.length) { fail(new Error("this browser is missing " + missing.join(", "))); return; }
+  // v1.14: Godot first compiles every kind of surface with every kind of light, and never draws with that one here (all it
+  // draws with says DISABLE_LIGHTMAP). On Windows each took 2 seconds, 30 in all: leave the lights out of it.
+  const GL = WebGL2RenderingContext.prototype, shaderSource = GL.shaderSource;
+  GL.shaderSource = function (shader, text) {
+    if (!text.includes("#define DISABLE_LIGHTMAP")) text = text.replace("#define BASE_PASS\n", (base) => base +
+      ["LIGHTMAP", "LIGHT_DIRECTIONAL", "LIGHT_OMNI", "LIGHT_SPOT", "LIGHT_AREA"].map((x) => "#define DISABLE_" + x + "\n").join(""));
+    shaderSource.call(this, shader, text);
+  };
   engine.startGame({
     onProgress: function (current, total) {
       if (current > 0 && total > 0) {

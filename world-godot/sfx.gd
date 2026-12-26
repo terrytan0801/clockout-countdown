@@ -11,7 +11,7 @@ var muted := false
 
 
 func _ready() -> void:
-	for k in ["fire", "boom", "wood", "stone", "glass", "thud", "ouch", "click", "splash", "plop", "bite", "coin", "whoosh", "reel", "lose", "pour"]:
+	for k in ["fire", "boom", "wood", "stone", "glass", "thud", "ouch", "click", "splash", "plop", "bite", "coin", "whoosh", "reel", "lose", "pour", "zap", "burn", "crumble"]:
 		streams[k] = _make(k)
 	for i in 10:
 		var p := AudioStreamPlayer.new()
@@ -19,7 +19,7 @@ func _ready() -> void:
 		players.append(p)
 
 
-func play(k: String, vol_db := 0.0) -> void:
+func play(k: String, vol_db := 0.0, pitch := 1.0) -> void:
 	if muted or not streams.has(k):
 		return
 	var now := Time.get_ticks_msec()
@@ -29,14 +29,15 @@ func play(k: String, vol_db := 0.0) -> void:
 	var p := players[_next]
 	_next = (_next + 1) % players.size()
 	p.stream = streams[k]
-	p.pitch_scale = randf_range(0.88, 1.12)
+	p.pitch_scale = pitch * randf_range(0.88, 1.12)
 	p.volume_db = vol_db
 	p.play()
 
 
 func _make(k: String) -> AudioStreamWAV:
 	var dur: float = {"fire": 0.55, "boom": 1.2, "wood": 0.22, "stone": 0.3, "glass": 0.45, "thud": 0.25, "ouch": 0.3, "click": 0.05,
-		"splash": 0.6, "plop": 0.18, "bite": 0.18, "coin": 0.36, "whoosh": 0.32, "reel": 0.04, "lose": 0.55, "pour": 1.0}[k]
+		"splash": 0.6, "plop": 0.18, "bite": 0.18, "coin": 0.36, "whoosh": 0.32, "reel": 0.04, "lose": 0.55, "pour": 1.0,
+		"zap": 0.6, "burn": 0.9, "crumble": 1.0}[k]
 	var n := int(dur * RATE)
 	var data := PackedByteArray()
 	data.resize(n * 2)
@@ -93,6 +94,21 @@ func _make(k: String) -> AudioStreamWAV:
 			"pour": # the farm (v1.12): a watering can, soft hiss with a gurgle
 				lp += (noise - lp) * 0.18
 				s = lp * (0.6 + 0.4 * sin(TAU * 7.0 * t)) * sin(PI * t) * 1.1
+			"zap": # weapons (v1.14): a crack of lightning, a buzz, thunder underneath
+				lp += (noise - lp) * 0.05
+				s = noise * exp(-28.0 * t) + signf(sin(TAU * (150.0 - 90.0 * t) * t)) * (0.6 + 0.4 * noise) * exp(-9.0 * t) * 0.4 + lp * 2.6 * exp(-4.0 * t)
+			"burn": # flames catching, with crackles
+				lp += (noise - lp) * 0.12
+				if rng.randf() < 0.002:
+					lp2 = 1.0
+				lp2 *= 0.985
+				s = lp * 1.6 * sqrt(sin(PI * t / 0.9)) + noise * lp2 * 0.35 * (1.0 - t / 0.9)
+			"crumble": # blocks grinding and knocking as a building comes down
+				lp += (noise - lp) * 0.09
+				if rng.randf() < 0.0011:
+					lp2 = 1.0
+				lp2 *= 0.996
+				s = (lp * 1.5 + sin(TAU * 85.0 * t) * lp2 * 0.6 + noise * lp2 * 0.12) * minf(1.0, t * 12.0) * (1.0 - t)
 		data.encode_s16(i * 2, int(clampf(s, -1.0, 1.0) * 30000.0))
 	var w := AudioStreamWAV.new()
 	w.format = AudioStreamWAV.FORMAT_16_BITS

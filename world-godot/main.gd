@@ -12,8 +12,6 @@ const CITY := 48          # city grid half size (cells)
 const TRACK := 58.0       # train loop radius
 const RING := 44.0        # city ring road radius
 const GRAV := 18.0
-const VMIN := 12.0        # shell speed at no power
-const VMAX := 58.0        # and at full power
 const DT := 1.0 / 60.0   # shells move in fixed steps so the server can fly the same shot (WORLD in handler.mjs)
 const MAX_STEPS := 720
 const REFILL := 60.0      # seconds for a crater to fill back in (first look: short, so you can watch it)
@@ -31,6 +29,7 @@ const FARM_AT := Vector3(104, 0, 8)
 const LAKE_AT := Vector3(-116, 0, 14)
 const FARM_GD := preload("res://farm.gd") # v1.12: the farm's plots (farm.gd)
 const TOUR_GD := preload("res://tour.gd") # v1.13: the first-time tour (tour.gd)
+const ARMS_GD := preload("res://weapons.gd") # v1.14: the cannon's weapons, and what comes down (weapons.gd)
 const SHOTS_PER_DAY := 10
 const HOLD := 0.28        # a press longer than this is a hold (breaks blocks), shorter is a tap (places one)
 const BREAK := 0.36       # seconds of holding to break one block
@@ -92,6 +91,8 @@ var dist := 230.0
 var target := Vector3.ZERO
 var trauma := 0.0
 var follow: Node3D = null
+var cam_t := 0.0          # v1.14: since the camera last changed what it looks at; it eases in
+var cam_tw: Tween         # its move in progress: a new one takes over, so two never pull it apart
 var touches := {}
 var pinch_d := 0.0
 var press_at := Vector2.ZERO
@@ -110,6 +111,8 @@ var overview := false
 
 # cannon, shells, craters, cars, train
 var aiming := false
+var away := false         # v1.14: the camera is off watching a shot; then it comes back behind the cannon
+var back_in := 0.0        # seconds left to look at what the shot did
 var cannon: Node3D
 var barrel: Node3D
 var c_yaw := 0.0          # radians
@@ -120,16 +123,14 @@ var charge_t := 0.0
 var power := 0.0
 var last_power := 0.6
 var guide: MultiMeshInstance3D
-var ball: Node3D = null
-var ball_v := Vector3.ZERO
-var ball_step := 0
-var ball_acc := 0.0
-var shot := {}            # the aim of the shell in the air: {yaw, elev, power}
+var shot := {}            # the aim of the shell in the air: {yaw, elev, power, weapon}
 var server_wind := Vector3.ZERO
 var shots_left := -1
 var online: Array = []
 var craters: Array = []
+var crater_mesh: Mesh
 var debris_n := 0
+var debris_box := BoxShape3D.new()
 var cars: Array = []      # {node, kind: "ring"|"street", s, speed, lane, axis}
 var train: Array = []
 var train_t := 0.0
@@ -152,11 +153,13 @@ var fps_n := 0
 var fps_slow := 0
 var fps_t := 0.0
 var fps_stage := 0        # v1.13: 0 as built, 1 capped at 30 fps, 2 no sun shadows, 3 lighter edge smoothing, 4 none
-var warm: Array = []      # v1.13: views still to draw once behind the loading screen, [target, dist, pitch, yaw]
+var warm: Array = []      # v1.13: views still to draw once behind the loading screen, [target, dist, pitch, yaw, lit by a blast?, shadows?]
+var warm_box: Node3D      # v1.14: what has to be in those views: a blast's light first, then what a shot brings
 var hud: Control          # the HUD root, for the parts other scripts add
 var fishing               # fishing.gd (v1.11): fishing, the Bag, coins and Mr. Fishfish
 var farm                  # farm.gd (v1.12): the farm's six plots and Mr. Veggie
 var tour                  # tour.gd (v1.13): the first-time tour
+var arms                  # weapons.gd (v1.14): the weapons, shells in the air and falling buildings
 
 
 func _ready() -> void:
@@ -192,6 +195,9 @@ func _ready() -> void:
 	tour = TOUR_GD.new()
 	tour.w = self
 	add_child(tour)
+	arms = ARMS_GD.new()
+	arms.w = self
+	add_child(arms)
 	_apply_style(style)
 	_update_sky()
 	var t := Timer.new()
@@ -295,12 +301,12 @@ func _fetch_world() -> void:
 					_rebuild(p))
 
 
-## The server flies the same shell (up to the step ours burst on, e.g. on a tree) and saves what it broke.
-func _send_shot(step: int) -> void:
+## The server flies the same shot (up to the steps ours burst on, e.g. on a tree) and saves what it broke.
+func _send_shot(steps: Array) -> void:
 	if api_tok == "" or shot.is_empty():
 		return
 	var s := shot.duplicate()
-	s.step = step
+	s.steps = steps
 	shot = {}
 	shot_pending = true
 	var aimed_at := last_hurt
@@ -315,7 +321,7 @@ func _send_shot(step: int) -> void:
 			_hint("That's %d house hits today. The city and trees still break." % SHOTS_PER_DAY)
 		elif d.get("hits", []).size() > 0:
 			var h: Dictionary = d.hits[0]
-			_hint("BOOM! %d blocks off %s's house. Saved." % [int(h.blocks), str(h.name)])
+			_hint("%s %d blocks off %s's house. Saved." % ["TIMBER!" if arms.tally.fell >= 8 else "BOOM!", int(h.blocks), str(h.name)])
 		world_rv = "" # fetch everyone's plots as the server now has them
 		_fetch_world())
 
@@ -323,7 +329,7 @@ func _send_shot(step: int) -> void:
 func _read_extra(d: Dictionary) -> void:
 	if d.get("wind") is Dictionary:
 		server_wind = Vector3(float(d.wind.get("x", 0)), 0, float(d.wind.get("z", 0)))
-		if aiming and not charging and not ball and wind != server_wind:
+		if aiming and not away and not charging and wind != server_wind:
 			wind = server_wind
 			_update_wind_label()
 	if d.has("shotsLeft"):
@@ -396,15 +402,25 @@ func _build_world(members: Array, me_id: String, b: Dictionary) -> void:
 
 
 ## v1.13: before the loading screen lifts, draw the island once from the places you'll go (the city all round, the
-## farm, the Lake, your plot) and set off an explosion's flash and smoke. The browser compiles each kind of surface the
+## farm, the Lake, your plot) with everything a shot brings in the middle. The browser compiles each kind of surface the
 ## first time it's drawn close up, which took up to a fifth of a second each time: now that happens while you wait.
+## v1.14: every view again in the light of a blast, and two without the sun's shadows (_watch_fps drops them on a slow phone):
+## the same surface under other lights is compiled separately.
 func _warm_up() -> void:
 	var home := _plot_center(mine) if mine >= 0 else Vector3.ZERO
-	warm = [[Vector3.ZERO, 70.0, 35.0, 0.0], [Vector3.ZERO, 70.0, 35.0, 90.0], [Vector3.ZERO, 70.0, 35.0, 180.0],
-		[Vector3.ZERO, 70.0, 35.0, 270.0], [FARM_AT, 40.0, 40.0, 0.0], [LAKE_AT, 40.0, 35.0, 0.0], [home, 36.0, 40.0, 0.0],
-		[target, dist, pitch, yaw]]
-	_puff(Vector3(0, 3, 0), Color("#9a8f80"), 4, 3.0)
-	_flash(Vector3(0, 3, 0))
+	var views := [[Vector3.ZERO, 70.0, 35.0, 0.0], [home, 36.0, 40.0, 0.0], [Vector3.ZERO, 70.0, 35.0, 90.0], [Vector3.ZERO, 70.0, 35.0, 180.0],
+		[Vector3.ZERO, 70.0, 35.0, 270.0], [FARM_AT, 40.0, 40.0, 0.0], [LAKE_AT, 40.0, 35.0, 0.0]]
+	for i in views.size():
+		for shadows in ([true, false] if i < 2 else [true]):
+			for lit in [false, true]:
+				warm.append(views[i] + [lit, shadows])
+	warm.append([target, dist, pitch, yaw, false, true])
+	warm_box = Node3D.new()
+	add_child(warm_box)
+	var lamp := OmniLight3D.new()
+	lamp.omni_range = 70.0
+	warm_box.add_child(lamp)
+	arms.warm_up(Vector3(0, 7, 0), warm_box)
 
 
 func _warm_step() -> void:
@@ -413,7 +429,12 @@ func _warm_step() -> void:
 	dist = v[1]
 	pitch = v[2]
 	yaw = v[3]
+	var lamp: Node3D = warm_box.get_child(0)
+	lamp.position = target + Vector3.UP * 8
+	lamp.visible = v[4]
+	sun.shadow_enabled = v[5]
 	if warm.is_empty():
+		warm_box.queue_free()
 		if tour.due(): # first time here: the tour shows you round instead of the fly to your plot
 			tour.start()
 		else:
@@ -1182,31 +1203,49 @@ func _stepped_roof(v: Dictionary, o: Vector3i, w: int, d: int, mat: String) -> v
 				v[o + Vector3i(x, layer, z)] = ("stairs/%s/%d" % [mat, r]) if layer < 2 else mat
 
 
-## One pass over the cells, one MultiMesh per piece+material.
-func _rebuild(p: Dictionary) -> void:
+## One pass over the cells, one MultiMesh per piece+material: {"piece/mat": MultiMesh}. <at> is where cell (0, 0, 0)'s corner goes;
+## <spots> gets each cell's place in its MultiMesh.
+func _batch(vox: Dictionary, at: Vector3, spots := {}) -> Dictionary:
 	var groups := {}
-	for cell in p.vox:
-		var pr := _parse(p.vox[cell])
-		groups.get_or_add(pr[0] + "/" + pr[1], []).append(Transform3D(Basis(Vector3.UP, pr[2] * PI / 2), _cell_pos(p, cell)))
+	for cell in vox:
+		var pr := _parse(vox[cell])
+		groups.get_or_add(pr[0] + "/" + pr[1], []).append([cell, pr[2]])
+	for key in groups:
+		var list: Array = groups[key]
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.mesh = meshes.get(key.get_slice("/", 0), meshes.cube)
+		mm.instance_count = list.size()
+		for i in list.size():
+			var c: Vector3i = list[i][0]
+			spots[c] = i
+			mm.set_instance_transform(i, Transform3D(Basis(Vector3.UP, list[i][1] * PI / 2), at + Vector3(c) + Vector3.ONE * 0.5))
+		groups[key] = mm
+	return groups
+
+
+func _rebuild(p: Dictionary) -> void:
+	p.spots = {}
+	var groups := _batch(p.vox, p.origin, p.spots)
 	for key in p.mm:
 		if not groups.has(key):
 			p.mm[key].multimesh = null
 	for key in groups:
-		var pr: PackedStringArray = key.split("/")
 		if not p.mm.has(key):
 			var mmi := MultiMeshInstance3D.new()
-			if pr[0] in SHAPES:
-				mmi.material_override = mats.get(pr[1], mats.wood)
+			if key.get_slice("/", 0) in SHAPES:
+				mmi.material_override = mats.get(key.get_slice("/", 1), mats.wood)
 			add_child(mmi)
 			p.mm[key] = mmi
-		var list: Array = groups[key]
-		var mm := MultiMesh.new()
-		mm.transform_format = MultiMesh.TRANSFORM_3D
-		mm.mesh = meshes.get(pr[0], meshes.cube)
-		mm.instance_count = list.size()
-		for i in list.size():
-			mm.set_instance_transform(i, list[i])
-		p.mm[key].multimesh = mm
+		p.mm[key].multimesh = groups[key]
+
+
+## v1.14: takes one block out of sight without building the whole grid again (the city has 5,500), so a blast doesn't stutter.
+func _hide(p: Dictionary, c: Vector3i) -> void:
+	var pr := _parse(p.vox[c])
+	var mmi: MultiMeshInstance3D = p.mm.get(pr[0] + "/" + pr[1])
+	if mmi and mmi.multimesh and p.spots.has(c):
+		mmi.multimesh.set_instance_transform(p.spots[c], Transform3D(Basis.from_scale(Vector3.ZERO), _cell_pos(p, c)))
 
 
 func _cell_pos(p: Dictionary, c: Vector3i) -> Vector3:
@@ -1847,12 +1886,19 @@ func _make_camera() -> void:
 
 
 func _fly(to: Vector3, d: float, p: float, secs := 1.6, y := INF) -> void:
-	var tw := create_tween().set_parallel().set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
-	tw.tween_property(self, "target", to, secs)
-	tw.tween_property(self, "dist", d, secs)
-	tw.tween_property(self, "pitch", p, secs)
+	_zoom(d, p, secs)
+	cam_tw.tween_property(self, "target", to, secs)
 	if y != INF:
-		tw.tween_property(self, "yaw", y, secs)
+		cam_tw.tween_property(self, "yaw", y, secs)
+
+
+func _zoom(d: float, p: float, secs := 0.7) -> void: # only the distance and the tilt; _update_camera follows a shot or the cannon
+	if cam_tw:
+		cam_tw.kill()
+	cam_t = 0.0
+	cam_tw = create_tween().set_parallel().set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	cam_tw.tween_property(self, "dist", d, secs)
+	cam_tw.tween_property(self, "pitch", p, secs)
 
 
 func _intro() -> void:
@@ -1890,8 +1936,13 @@ func _next_style() -> void:
 
 
 func _update_camera(delta: float) -> void:
-	if follow and is_instance_valid(follow):
-		target = target.lerp(follow.global_position, 1.0 - exp(-5.0 * delta))
+	cam_t += delta
+	var k := 1.0 - exp(-minf(cam_t * 18.0, 9.0) * delta)
+	if aiming and not away: # behind the cannon, turning with it
+		target = target.lerp(cannon.position + Vector3(0, 3, 0), k)
+		yaw += wrapf(rad_to_deg(c_yaw) - yaw, -180.0, 180.0) * k
+	elif follow and is_instance_valid(follow):
+		target = target.lerp(follow.global_position, k)
 	pivot.position = target
 	pivot.rotation_degrees = Vector3(-pitch, yaw, 0)
 	cam.position = Vector3(0, 0, dist)
@@ -1906,7 +1957,9 @@ func _unhandled_input(e: InputEvent) -> void:
 		fishing.input(e)
 		return
 	if e is InputEventKey and aiming and not e.echo:
-		if e.keycode == KEY_SPACE:
+		if e.pressed and e.keycode >= KEY_1 and e.keycode <= KEY_6:
+			arms.pick(arms.WEAPONS.keys()[e.keycode - KEY_1])
+		elif e.keycode == KEY_SPACE:
 			_charge_start() if e.pressed else _charge_end()
 		elif e.pressed and e.keycode in [KEY_LEFT, KEY_RIGHT]:
 			_turn_cannon(-2.0 if e.keycode == KEY_RIGHT else 2.0, 0.0)
@@ -1936,6 +1989,8 @@ func _unhandled_input(e: InputEvent) -> void:
 			dist = clampf(dist * 1.1, 10.0, 260.0)
 		elif e.button_index == MOUSE_BUTTON_LEFT:
 			if e.pressed:
+				if away and arms.parts.is_empty(): # seen enough: straight back to the cannon
+					_aim_view()
 				press_at = e.position
 				press_t = Time.get_ticks_msec()
 				dragging = false
@@ -1957,7 +2012,7 @@ func _unhandled_input(e: InputEvent) -> void:
 			dragging = true
 		if dragging:
 			follow = null
-			if aiming: # sideways turns the cannon, up and down raises the barrel
+			if aiming and not away: # sideways turns the cannon, up and down raises the barrel
 				_turn_cannon(-e.relative.x * 0.25, -e.relative.y * 0.18)
 			else:
 				yaw -= e.relative.x * 0.3
@@ -2078,7 +2133,7 @@ func _pick(at: Vector2) -> Dictionary:
 
 
 func _tap(at: Vector2) -> void:
-	if ball:
+	if not arms.parts.is_empty():
 		return
 	var hit := _pick(at)
 	if farm.tapped(at, hit) or fishing.tapped(at, hit):
@@ -2129,7 +2184,7 @@ func _place_block(p: Dictionary, c: Vector3i) -> void:
 func _remove_block(p: Dictionary, c: Vector3i) -> void:
 	var pr := _parse(p.vox[c])
 	p.vox.erase(c)
-	_debris(_cell_pos(p, c), pr[1] if mats.has(pr[1]) else "wood", Vector3.UP * 3)
+	_debris(_cell_pos(p, c), pr[1], Vector3.UP * 3)
 	_settle(p)
 	_rebuild(p)
 	_queue_save()
@@ -2193,13 +2248,13 @@ func _muzzle() -> Vector3:
 func _pose_cannon() -> void:
 	barrel.rotation = Vector3(deg_to_rad(c_elev), c_yaw, 0)
 	angle_label.text = "ANGLE %d°" % roundi(c_elev)
-	if aiming:
-		yaw = rad_to_deg(c_yaw)
-		target = cannon.position + Vector3(0, 3.0, 0)
 	_draw_guide()
 
 
 func _turn_cannon(d_yaw_deg: float, d_elev: float) -> void:
+	if away:
+		return
+	yaw += d_yaw_deg
 	c_yaw += deg_to_rad(d_yaw_deg)
 	c_elev = clampf(c_elev + d_elev, 5.0, 80.0)
 	_pose_cannon()
@@ -2209,32 +2264,40 @@ func _turn_cannon(d_yaw_deg: float, d_elev: float) -> void:
 func _draw_guide() -> void:
 	if not guide:
 		return
-	var v := _dir() * lerpf(VMIN, VMAX, last_power)
+	var v: Vector3 = _dir() * arms.speed(last_power)
 	var from := _muzzle()
 	var mm := guide.multimesh
 	for i in mm.instance_count:
 		var t := 0.09 * (i + 1)
-		mm.set_instance_transform(i, Transform3D(Basis(), from + v * t + (wind + Vector3(0, -GRAV, 0)) * 0.5 * t * t))
-	guide.visible = aiming
+		var drop: float = maxf(0.0, t - arms.burn_time(last_power)) # a rocket doesn't fall while it burns
+		mm.set_instance_transform(i, Transform3D(Basis(), from + v * t + wind * 0.5 * t * t + Vector3(0, -GRAV * 0.5 * drop * drop, 0)))
+	guide.visible = aiming and not away
 
 
 func _fire_pressed() -> void: # FIRE in build mode: step behind the cannon and aim
-	if ball or mine < 0:
+	if not arms.parts.is_empty() or mine < 0:
 		return
 	aiming = true
 	removing = false
 	remove_btn.modulate = Color.WHITE
+	_aim_view()
+	_hint("Pick a weapon · drag to aim · hold FIRE" + (" · %d house hits left today" % shots_left if shots_left >= 0 else ""))
+	sfx.play("click")
+
+
+## Behind the cannon, ready to fire: from the FIRE button, and again by itself after every shot (v1.14).
+func _aim_view() -> void:
+	away = false
 	wind = server_wind if api_tok != "" else Vector3(randf_range(-1, 1), 0, randf_range(-1, 1)).normalized() * randf_range(0.0, 5.0)
 	build_bar.visible = false
 	aim_bar.visible = true
+	arms.rack.visible = true
 	follow = null
 	overview = false
 	view_btn.text = "MAP"
-	_fly(cannon.position + Vector3(0, 3, 0), 16.0, 16.0, 0.7, rad_to_deg(c_yaw))
+	_zoom(16.0, 16.0)
 	_pose_cannon()
 	_update_wind_label()
-	_hint("Drag to turn and raise the barrel · hold FIRE to charge" + (" · %d house hits left today" % shots_left if shots_left >= 0 else ""))
-	sfx.play("click")
 
 
 func _update_wind_label() -> void:
@@ -2251,49 +2314,43 @@ func _update_wind_label() -> void:
 
 func _cancel_aim() -> void:
 	aiming = false
+	away = false
 	charging = false
 	guide.visible = false
 	aim_bar.visible = false
+	arms.rack.visible = false
 	build_bar.visible = true
 	_hint("Drag to look around · tap your plot to build")
 
 
 func _charge_start() -> void:
-	if aiming and not ball:
-		charging = true
-		charge_t = 0.0
+	if not aiming or away:
+		return
+	if shot_pending: # the last shell's result (and the next wind) isn't back yet
+		_hint("Reloading… one second.")
+		return
+	charging = true
+	charge_t = 0.0
 
 
 func _charge_end() -> void:
 	if charging:
 		charging = false
-		if shot_pending: # the last shell's result (and the next wind) isn't back yet
-			_hint("Reloading… one second.")
-			return
 		_shoot(power)
 
 
 func _shoot(pw: float) -> void:
 	last_power = pw
+	last_hurt = ""
 	power_mark.position.x = power_bar.size.x * pw - 3
-	ball_v = _dir() * lerpf(VMIN, VMAX, pw)
-	ball_step = 0
-	ball_acc = 0.0
-	shot = {"yaw": c_yaw, "elev": c_elev, "power": pw}
+	shot = {"yaw": c_yaw, "elev": c_elev, "power": pw, "weapon": arms.kind}
 	var from := _muzzle()
-	_cancel_aim()
-	ball = MeshInstance3D.new()
-	var s := SphereMesh.new()
-	s.radius = 0.5
-	s.height = 1.0
-	s.radial_segments = 16
-	s.rings = 8
-	(ball as MeshInstance3D).mesh = s
-	(ball as MeshInstance3D).material_override = mats.dark
-	ball.position = from
-	add_child(ball)
-	follow = ball
-	_fly(target, 34.0, 30.0, 0.8)
+	away = true
+	guide.visible = false
+	aim_bar.visible = false
+	arms.rack.visible = false
+	follow = arms.launch(from, pw)
+	_zoom(34.0, 30.0)
 	trauma = 0.4
 	sfx.play("fire")
 	_puff(from, Color(0.95, 0.93, 0.88), 14, 3.0)
@@ -2303,104 +2360,24 @@ func _shoot(pw: float) -> void:
 	_hint("Incoming!")
 
 
-func _update_ball(delta: float) -> void:
-	ball_acc += delta
-	while ball and ball_acc >= DT:
-		ball_acc -= DT
-		_ball_step()
-
-
-func _ball_step() -> void:
-	ball_step += 1
-	ball_v += (wind + Vector3(0, -GRAV, 0)) * DT
-	var next := ball.position + ball_v * DT
-	var g := _grid_at(next)
-	var hit: bool = (not g.is_empty() and g.vox.has(_cell_of(g, next))) or next.y <= 0.3
-	if hit and Vector2(next.x, next.z).length() < R - 0.5:
-		_explode(next)
-		return
-	if Vector2(next.x, next.z).length() > R + 40 or next.y < -60 or ball_step >= MAX_STEPS:
-		ball.queue_free()
-		ball = null
-		follow = null
-		_hint("Over the edge! Into the clouds.")
-		_send_shot(MAX_STEPS)
-		return
-	ball.position = next
-	if randf() < 0.6:
-		_puff(ball.position, Color(0.85, 0.85, 0.85, 0.8), 1, 0.4)
-
-
-func _explode(at: Vector3) -> void:
-	ball.queue_free()
-	ball = null
-	var removed := 0
-	var hurt := ""
-	var r := 2.6
-	last_hurt = ""
-	for g in _grids():
-		var o: Vector3 = g.origin
-		if mine >= 0 and is_same(g, plots[mine]):
-			continue # your own shells don't break your own house
-		if at.x < o.x - r or at.x > o.x + g.size + r or at.z < o.z - r or at.z > o.z + g.size + r:
-			continue
-		var before: int = g.vox.size()
-		var lo := _cell_of(g, at - Vector3.ONE * r)
-		var hi := _cell_of(g, at + Vector3.ONE * r)
-		for x in range(lo.x, hi.x + 1): # only the cells in reach, so the big city grid stays cheap
-			for y in range(maxi(lo.y, 0), hi.y + 1):
-				for z in range(lo.z, hi.z + 1):
-					var c := Vector3i(x, y, z)
-					if not g.vox.has(c):
-						continue
-					var wp := _cell_pos(g, c)
-					if wp.distance_to(at) <= r:
-						var pr := _parse(g.vox[c])
-						g.vox.erase(c)
-						_debris(wp, pr[1] if mats.has(pr[1]) else "wood", (wp - at).normalized() * randf_range(6, 11) + Vector3(0, randf_range(4, 8), 0))
-		if g.vox.size() < before:
-			if g.has("saved") and not g.saved:
-				last_hurt = str(g.m.name)
-			_settle(g)
-			_rebuild(g)
-			removed += before - g.vox.size()
-			hurt = str(g.m.name)
-	removed_total += removed
-	_send_shot(ball_step)
-	var flipped := _knock_cars(at, r)
-	var flung := _knock_npcs(at, r)
-	if at.y < 1.2:
-		_crater(Vector3(at.x, 0, at.z))
-	trauma = 1.0
-	sfx.play("boom")
-	if removed > 0:
-		sfx.play("glass", -6.0)
-	_puff(at, Color(0.35, 0.33, 0.32, 0.9), 30, 6.0)
-	_flash(at)
-	if removed > 0:
-		_hint("BOOM! %d blocks off %s." % [removed, hurt if hurt.begins_with("the ") else hurt + "'s house"])
-	elif flung > 0:
-		_hint("BOOM! Somebody goes flying. They'll be fine.")
-	elif flipped > 0:
-		_hint("BOOM! A car goes flying.")
-	else:
-		_hint("BOOM! Just a hole in the grass.")
-	var tw := create_tween()
-	tw.tween_interval(1.8)
-	tw.tween_callback(func() -> void:
-		follow = null)
-
-
-## A scorched hole with dirt thrown up around it. Grass fills it back in over REFILL seconds.
-func _crater(at: Vector3) -> void:
-	var n := Node3D.new()
+## A scorched hole with dirt thrown up around it, k times a shell's. Grass fills it back in over REFILL seconds.
+func _crater(at: Vector3, k := 1.0) -> void:
+	if not crater_mesh: # v1.14: one shared mesh, now that a cluster shell leaves five of these
+		var src := Node3D.new()
+		_cyl(2.4, 1.2, 0.5, Vector3(0, -0.1, 0), "crater", src, 12)
+		for i in 9:
+			var a := i * TAU / 9 + randf_range(-0.2, 0.2)
+			var b := _box(Vector3.ONE * randf_range(0.5, 0.9), Vector3(cos(a) * 2.6, 0.2, sin(a) * 2.6), "dirt", src)
+			b.rotation = Vector3(randf(), randf(), randf())
+		var baked := _bake(src)
+		crater_mesh = baked.mesh
+		baked.free()
+	var n := MeshInstance3D.new()
+	n.mesh = crater_mesh
 	n.position = at
+	n.rotation.y = randf() * TAU
+	n.scale = Vector3.ONE * k
 	add_child(n)
-	_cyl(2.4, 1.2, 0.5, Vector3(0, -0.1, 0), "crater", n, 12)
-	for i in 9:
-		var a := i * TAU / 9 + randf_range(-0.2, 0.2)
-		var b := _box(Vector3.ONE * randf_range(0.5, 0.9), Vector3(cos(a) * 2.6, 0.2, sin(a) * 2.6), "dirt", n)
-		b.rotation = Vector3(randf(), randf(), randf())
 	craters.append(n)
 	var tw := n.create_tween()
 	tw.tween_property(n, "scale", Vector3(0.05, 0.05, 0.05), REFILL).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN)
@@ -2409,29 +2386,13 @@ func _crater(at: Vector3) -> void:
 		n.queue_free())
 
 
-## Block rules: anything no longer joined to the ground (through faces) falls.
-func _settle(p: Dictionary) -> int:
-	var held := {}
-	var stack: Array = []
-	for c in p.vox:
-		if c.y == 0:
-			held[c] = true
-			stack.append(c)
-	while stack.size() > 0:
-		var c: Vector3i = stack.pop_back()
-		for d in [Vector3i(1, 0, 0), Vector3i(-1, 0, 0), Vector3i(0, 1, 0), Vector3i(0, -1, 0), Vector3i(0, 0, 1), Vector3i(0, 0, -1)]:
-			var n: Vector3i = c + d
-			if p.vox.has(n) and not held.has(n):
-				held[n] = true
-				stack.append(n)
-	var fall := 0
+## Building by hand is gentle: only blocks no longer joined to the ground at all fall. (A blast is not: weapons.gd collapse.)
+func _settle(p: Dictionary) -> void:
+	var held: Dictionary = arms.joined(p.vox.keys().filter(func(c: Vector3i) -> bool: return c.y == 0), p.vox)
 	for c in p.vox.keys():
 		if not held.has(c):
-			var pr := _parse(p.vox[c])
+			_debris(_cell_pos(p, c), _parse(p.vox[c])[1], Vector3(randf_range(-1, 1), 0, randf_range(-1, 1)))
 			p.vox.erase(c)
-			_debris(_cell_pos(p, c), pr[1] if mats.has(pr[1]) else "wood", Vector3(randf_range(-1, 1), 0, randf_range(-1, 1)))
-			fall += 1
-	return fall
 
 
 func _debris(at: Vector3, mat: String, v: Vector3) -> void:
@@ -2441,13 +2402,12 @@ func _debris(at: Vector3, mat: String, v: Vector3) -> void:
 	var rb := RigidBody3D.new()
 	var mi := MeshInstance3D.new()
 	mi.mesh = meshes.cube
-	mi.material_override = mats[mat]
+	mi.material_override = mats.get(mat, mats.wood)
 	mi.scale = Vector3.ONE * 0.92
 	rb.add_child(mi)
 	var cs := CollisionShape3D.new()
-	var bs := BoxShape3D.new()
-	bs.size = Vector3.ONE * 0.9
-	cs.shape = bs
+	debris_box.size = Vector3.ONE * 0.9
+	cs.shape = debris_box
 	rb.add_child(cs)
 	rb.position = at
 	rb.linear_velocity = v
@@ -2499,11 +2459,11 @@ func _puff(at: Vector3, col: Color, n: int, speed: float) -> void:
 	cp.finished.connect(cp.queue_free)
 
 
-func _flash(at: Vector3) -> void:
+func _flash(at: Vector3, col := Color("#ffd34d"), k := 1.0) -> void:
 	var l := OmniLight3D.new()
-	l.light_color = Color("#ffd34d")
+	l.light_color = col
 	l.light_energy = 8.0
-	l.omni_range = 12.0
+	l.omni_range = 12.0 * k
 	l.position = at + Vector3(0, 1, 0)
 	add_child(l)
 	var fb := MeshInstance3D.new()
@@ -2517,13 +2477,13 @@ func _flash(at: Vector3) -> void:
 	var m := StandardMaterial3D.new()
 	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	m.albedo_color = Color(1, 0.85, 0.4, 0.9)
+	m.albedo_color = Color(col.lightened(0.15), 0.9)
 	fb.material_override = m
 	fb.position = at
 	add_child(fb)
 	var tw := create_tween().set_parallel()
 	tw.tween_property(l, "light_energy", 0.0, 0.45)
-	tw.tween_property(fb, "scale", Vector3.ONE * 3.2, 0.3)
+	tw.tween_property(fb, "scale", Vector3.ONE * 3.2 * k, 0.3)
 	tw.tween_property(m, "albedo_color:a", 0.0, 0.3)
 	tw.chain().tween_callback(func() -> void:
 		l.queue_free()
@@ -2857,7 +2817,11 @@ func _process(delta: float) -> void:
 		power_bar.value = power
 	if aiming:
 		_update_wind_label()
-	_update_ball(delta)
+	arms.fly(delta)
+	if away and arms.parts.is_empty() and arms.falls.is_empty(): # it has landed and nothing is still coming down
+		back_in -= delta
+		if back_in <= 0.0 and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT): # a finger down is still looking round
+			_aim_view()
 	_update_camera(delta)
 	_update_cars(delta)
 	_update_npcs(delta)
@@ -2893,7 +2857,7 @@ func _aim_at(to: Vector3) -> float:
 	c_elev = 45.0
 	_pose_cannon()
 	var v := sqrt(flat.length() * GRAV)
-	return clampf((v - VMIN) / (VMAX - VMIN), 0.0, 1.0)
+	return clampf((v - arms.speed(0.0)) / (arms.speed(1.0) - arms.speed(0.0)), 0.0, 1.0)
 
 
 func _run_autotest() -> void:
@@ -2947,19 +2911,44 @@ func _run_autotest() -> void:
 		_shoot(_aim_at(sh[2]))
 		await get_tree().create_timer(5.0).timeout
 		print("AUTOTEST shot at %s: blocks %d -> %d, craters=%d" % [sh[0], before, sh[1].vox.size() if sh[1] != null else 0, craters.size()])
-	# parity with the server's flyShell: the same shot, ground only, from plot 0
+	print("AUTOTEST after a shot aiming=%s away=%s rack=%s from_cannon=%.1f" % [aiming, away, arms.rack.visible, target.distance_to(cannon.position)])
+	var back_ok: bool = aiming and not away and arms.rack.visible and aim_bar.visible and target.distance_to(cannon.position) < 4.0
+	# v1.14, parity with the server: every weapon over bare ground from plot 0, through the real flight code, then what a hit
+	# brings down on two plain buildings. test/world.test.mjs holds flyShell and blastPlot to these same numbers.
+	var keep := [plots, city, nature]
+	plots = []
+	city = {}
+	nature = {}
 	c_yaw = 0.7
-	c_elev = 40.0
-	var pv := _dir() * lerpf(VMIN, VMAX, 0.5)
-	var pp: Vector3 = plots[0].origin + Vector3(2.5, 1.0, 14.5) + _dir() * 1.9
-	var st := 0
-	while st < MAX_STEPS:
-		st += 1
-		pv += Vector3(0, -GRAV, 0) * DT
-		pp += pv * DT
-		if pp.y <= 0.3:
-			break
-	print("AUTOTEST parity step=%d at=%.3f,%.3f" % [st, pp.x, pp.z])
+	c_elev = 25.0
+	var lands: Array = []
+	for k in arms.WEAPONS:
+		_aim_view()
+		wind = Vector3(1.5, 0, -2.0)
+		arms.pick(k)
+		_shoot(0.25)
+		while not arms.parts.is_empty():
+			arms._step()
+		for b in arms.tally.at.size():
+			lands.append("%s %d@%.2f,%.2f" % [k, arms.steps[b], arms.tally.at[b].x, arms.tally.at[b].z])
+	plots = keep[0]
+	city = keep[1]
+	nature = keep[2]
+	print("AUTOTEST parity lands: %s" % " | ".join(lands))
+	var falls: Array = []
+	for b in [["tower", Vector3i(5, 12, 5), "stone", Vector3(2.5, 1.5, 4.9)], ["hut", Vector3i(8, 5, 7), "wood", Vector3(4, 1.5, 6.9)]]:
+		var hi: Vector3i = b[1] - Vector3i.ONE
+		for k in arms.WEAPONS:
+			var g := {"origin": Vector3.ZERO, "size": PLOT, "vox": {}}
+			for x in b[1].x:
+				for y in b[1].y:
+					for z in b[1].z:
+						if x == 0 or z == 0 or x == hi.x or z == hi.z or (y == hi.y and b[0] == "hut"):
+							g.vox[Vector3i(x, y, z)] = b[2]
+			arms.kind = k
+			var gone: Dictionary = arms.struck(g, b[3], arms.WEAPONS[k].blast)
+			falls.append("%s/%s %d+%d" % [b[0], k, gone.size(), arms.collapse(g.vox, gone).size()])
+	print("AUTOTEST parity falls: %s" % " | ".join(falls))
 	print("AUTOTEST origins=%s" % str(plots.map(func(q: Dictionary) -> String: return "%d,%d" % [int(q.origin.x), int(q.origin.z)])))
 	print("AUTOTEST plots=%d city_blocks=%d removed=%d cars=%d" % [plots.size(), city.vox.size(), removed_total, cars.size()])
 	fps_wait = 0.0 # the frame-rate watch: 60 fps frames keep it uncapped, then late frames switch it to 30
@@ -3026,4 +3015,4 @@ func _run_autotest() -> void:
 		tour._next()
 	print("AUTOTEST tour steps=%d shown=%d rings=%d closed=%s" % [t_steps, t_shown, t_rings, tour.root == null])
 	var tour_ok: bool = t_steps == 7 and t_shown == 7 and t_rings >= 6
-	get_tree().quit(0 if removed_total > 0 and craters.size() >= 1 and fps_ok and fish_ok and farm_ok and tour_ok else 1)
+	get_tree().quit(0 if removed_total > 0 and craters.size() >= 1 and back_ok and lands.size() == 10 and fps_ok and fish_ok and farm_ok and tour_ok else 1)
